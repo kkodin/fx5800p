@@ -183,7 +183,7 @@
       if (f.pc >= f.code.length) { frames.pop(); continue; }
       const c = f.code[f.pc++];
       steps++;
-      if (steps % 400 === 0) yield { type: 'tick' };
+      if (steps % 400 === 0) yield { type: 'tick', line: c.line, prog: f.name };
       try {
         switch (c.type) {
           case 'nop': break;
@@ -250,7 +250,7 @@
             const cur = read(c.target);
             for (;;) {
               // prog・target：どのプログラムのどの変数に入れるか（アプリで日本語の名前を出すため）
-              const raw = yield { type: 'input', label, keep: c.keep, current: cur, currentText: E.formatNumber(cur, state.disp), angle: state.angle, prog: f.name, target: c.target.kind === 'var' ? c.target.name : (c.target.letter ? c.target.letter + '[' + c.target.index + ']' : null) };
+              const raw = yield { type: 'input', label, keep: c.keep, current: cur, currentText: E.formatNumber(cur, state.disp), angle: state.angle, prog: f.name, line: c.line, target: c.target.kind === 'var' ? c.target.name : (c.target.letter ? c.target.letter + '[' + c.target.index + ']' : null) };
               if ((raw === '' || raw == null) && c.keep) break;
               if (raw === '' || raw == null) continue;
               const r = calc(raw);
@@ -268,7 +268,7 @@
           case 'expr': { const r = calc(c.expr); vars.Ans = r.value; last = r; lastShown = false; break; }
           case 'pause':
             if (last && !lastShown) { io.printValue(fmt(last)); lastShown = true; }
-            yield { type: 'pause' };
+            yield { type: 'pause', line: c.line, prog: f.name };
             break;
         }
       } catch (e) {

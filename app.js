@@ -5,11 +5,11 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.4.23';
+  const VERSION = '1.4.24';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
-  let S = { vars: blankVars(), angle: 'Deg', disp: { mode: 'Norm', n: 1 }, programs: [], history: [], fmlaVals: {}, migrated: false };
+  let S = { vars: blankVars(), angle: 'Deg', disp: { mode: 'Norm', n: 1 }, fracMode: 'dc', ioMode: 'LineIO', engOn: false, cplxMode: 'rect', keySound: true, keyVibe: true, favProgs: [], programs: [], history: [], fmlaVals: {}, matrices: {}, migrated: false };
   function load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -19,6 +19,11 @@
         S.vars = Object.assign(blankVars(), d.vars || {});
         if (!Array.isArray(S.programs)) S.programs = [];
         if (!Array.isArray(S.history)) S.history = [];
+        if (!Array.isArray(S.favProgs)) S.favProgs = [];
+        if (!S.matrices || typeof S.matrices !== 'object') S.matrices = {};
+        if (S.fracMode !== 'abc') S.fracMode = 'dc';
+        if (S.ioMode !== 'MthIO') S.ioMode = 'LineIO';
+        if (S.cplxMode !== 'polar') S.cplxMode = 'rect';
       }
     } catch { toast('保存データを読めませんでした'); }
     if (!S.programs.length) S.programs = samplePrograms();
@@ -87,12 +92,42 @@
   const alphaChar = k => { const a = k.al; if (!a) return null; return a === 'SPACE' ? ' ' : a; };
 
   // ---- 画面の状態 ------------------------------------------------------
-  let mode = 'comp';           // comp / error / menu / calc / solve / fmla / name / edit / run / confirm / curve
-  let shift = false, alpha = false, alock = false, pending = null, flick = false; // pending: 'STO' | 'RCL'
+  let mode = 'comp';           // comp / error / menu / calc / solve / fmla / name / edit / run / confirm / curve / submode
+  let shift = false, alpha = false, alock = false, pending = null, flick = false, overwrite = false; // pending: 'STO' | 'RCL'
   let comp = { toks: [], cur: 0, shown: null, histIdx: -1 };
   let errState = null, menu = null, calc = null, solve = null, fm = null, nameIn = null, edit = null, run = null, confirmSt = null;
   let lastKeyCode = 0;
   const ctxComp = () => ({ vars: S.vars, angle: S.angle, disp: S.disp, getkey: () => 0 });
+
+  // ---- キータッチ音（Web Audio API。iOS 等では ambient で本体ミュートに従う） ----
+  let audioCtx = null;
+  function playKeySound(id) {
+    if (S.keySound === false) return;
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'ambient') {
+        try { navigator.audioSession.type = 'ambient'; } catch { /* 未対応端末は無視 */ }
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const isAction = id === 'EXE' || id === 'AC' || id === 'DEL';
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(isAction ? 820 : 1220, now);
+      osc.frequency.exponentialRampToValueAtTime(isAction ? 420 : 620, now + 0.018);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.02);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + 0.022);
+    } catch { /* 再生不可時は無音 */ }
+  }
+  function triggerKeyFeedback(id) {
+    if (S.keyVibe !== false && navigator.vibrate) { try { navigator.vibrate(8); } catch { /* 無視 */ } }
+    if (S.keySound !== false) playKeySound(id);
+  }
 
   // ---- 液晶の描画 ------------------------------------------------------
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -110,7 +145,7 @@
       let html;
       if (l.html !== undefined) html = l.html;
       else html = esc(l.text);
-      out.push('<div class="ln' + (l.right ? ' right' : '') + (l.inv ? ' inv' : '') + (l.small ? ' small' : '') + (l.tap !== undefined ? ' tap' : '') + '"' + (l.tap !== undefined ? ' data-tap="' + l.tap + '"' : '') + '>' + html + '</div>');
+      out.push('<div class="ln' + (l.right ? ' right' : '') + (l.inv ? ' inv' : '') + (l.small ? ' small' : '') + (l.cls ? ' ' + l.cls : '') + (l.tap !== undefined ? ' tap' : '') + '"' + (l.tap !== undefined ? ' data-tap="' + l.tap + '"' : '') + '>' + html + '</div>');
     }
     $('screen').innerHTML = out.join('');
     indicators();
@@ -119,6 +154,8 @@
     const ind = [];
     if (shift) ind.push('<b class="i-s">S</b>');
     if (alpha || alock) ind.push('<b class="i-a">' + (alock ? 'A̲' : 'A') + '</b>');
+    if (overwrite && S.ioMode !== 'MthIO' && ['comp', 'calc', 'solve', 'fmla', 'run'].includes(mode)) ind.push('<b class="i-s">OVR</b>');
+    if (S.ioMode === 'MthIO' && mode === 'comp') ind.push('<span>Mth</span>');
     if (pending) ind.push('<b>' + pending + '</b>');
     if ((S.vars.M || 0) !== 0) ind.push('<b class="tapind" data-ind="var" title="変数の一覧">M</b>');
     // タップで角度・表示桁を選べる
@@ -131,6 +168,12 @@
     // 実行中に値を聞かれたとき：その変数の日本語の名前（'変数 の行から）を右側に出す
     if (mode === 'run' && hintName && !(run && run.grid && run.grid.wide)) ind.push('<span class="ihint" title="' + esc(hintName) + '">' + esc(hintName) + '</span>');
     if (extra) ind.push(extra);
+    // 計算履歴があるとき右端に ▲▼ を表示（実機と同じ）
+    if (mode === 'comp' && S.history.length) {
+      const canUp = comp.histIdx < 0 ? S.history.length > 0 : comp.histIdx < S.history.length - 1;
+      const canDown = comp.histIdx > 0;
+      if (canUp || canDown) ind.push('<span class="ihist">' + (canUp ? '▲' : '') + (canDown ? '▼' : '') + '</span>');
+    }
     $('ind').innerHTML = ind.join(' ');
   }
   // 式を16桁で折り返し、カーソルを含む行を表示する
@@ -148,14 +191,15 @@
       let html = '';
       for (let j = 0; j <= seg.length; j++) {
         const pos = r * W + j;
-        if (pos === curChar && curIdx >= 0) html += j < seg.length ? '<span class="cur">' + esc(seg[j]) + '</span>' : '<span class="cur">&nbsp;</span>';
+        const cCls = overwrite && S.ioMode !== 'MthIO' ? 'cur ovr' : 'cur';
+        if (pos === curChar && curIdx >= 0) html += j < seg.length ? '<span class="' + cCls + '">' + esc(seg[j]) + '</span>' : '<span class="' + cCls + '">&nbsp;</span>';
         else if (j < seg.length) html += esc(seg[j]);
       }
       lines.push(line('', { html }));
     }
     return lines;
   }
-  const fmtVal = (v, how) => how === 'dms' ? E.formatDMS(v) : how === 'frac' ? (E.toFraction(v) || E.formatNumber(v, S.disp)) : E.formatNumber(v, S.disp);
+  const fmtVal = (v, how, fmOverride, engShift) => how === 'dms' ? E.formatDMS(v) : how === 'frac' ? (E.toFraction(v, fmOverride || S.fracMode) || E.formatNumber(v, S.disp, S.engOn)) : how === 'eng' ? E.formatENG(v, engShift || 0, !!S.engOn) : E.formatNumber(v, S.disp, S.engOn);
 
   function render() {
     // タブの画面の「変数」「履歴」は、計算のたびに描き直す
@@ -254,6 +298,85 @@
     if (navigator.share) buttons.splice(1, 0, { label: '共有', onClick: share });
     D.open({ title: '計算結果', width: 480, body: [field, status], buttons });
   }
+  // ---- 計算履歴のヘルパー（旧形式の配列データとも互換） -----------------
+  function normalizeHistItem(item) {
+    if (Array.isArray(item)) return { toks: item.slice(), result: null, time: '' };
+    if (item && Array.isArray(item.toks)) return item;
+    return { toks: [], result: null, time: '' };
+  }
+  function histList() { return S.history.map(normalizeHistItem); }
+  // 履歴保存時に式中の Ans をそのときの値へ置き換える（A〜Z はそのまま残す）
+  function resolveAnsTokens(toks, ansNum) {
+    if (!toks.includes('Ans')) return { toks: toks.slice(), ansVal: null };
+    const rawStr = E.formatNumber(Number.isFinite(ansNum) ? ansNum : 0, { mode: 'Norm', n: 2 });
+    const neg = Number(ansNum) < 0;
+    const out = [];
+    for (let i = 0; i < toks.length; i++) {
+      if (toks[i] !== 'Ans') { out.push(toks[i]); continue; }
+      const prev = i > 0 ? toks[i - 1] : '';
+      const next = i + 1 < toks.length ? toks[i + 1] : '';
+      if (/^[0-9.]$/.test(prev)) out.push('×');
+      const needParen = neg && (prev === '-' || /^(\^|\²|\³|⁻¹|!|ˣ√\(|⌟)/.test(next));
+      if (needParen) out.push('(');
+      for (const ch of Array.from(rawStr)) out.push(ch);
+      if (needParen) out.push(')');
+    }
+    return { toks: out, ansVal: rawStr };
+  }
+  function pushHistory(toks, result, prevAns) {
+    if (!toks.length) return;
+    const res = resolveAnsTokens(toks, prevAns);
+    const entry = {
+      toks: res.toks,
+      result: result ? {
+        value: result.value, how: result.how || 'norm',
+        pair: result.pair ? { a: result.pair.a.slice(), b: result.pair.b.slice(), angleB: !!result.pair.angleB } : null,
+        text: result.text ?? null, label: result.label ?? null
+      } : null,
+      time: new Date().toISOString()
+    };
+    if (res.ansVal !== null) { entry.rawToks = toks.slice(); entry.ansVal = res.ansVal; }
+    S.history.unshift(entry);
+    if (S.history.length > 200) S.history.length = 200;
+  }
+  function pushScrollback(r, labelText) {
+    if (!r) return;
+    if (scrollback.length && scrollback[0].obj === r) return;
+    const val = r.pair
+      ? r.pair.a[0] + '=' + E.formatNumber(r.pair.a[1], S.disp)
+      : (r.text ?? fmtVal(r.value, r.how));
+    scrollback.unshift({ obj: r, label: String(r.label ?? labelText), value: val });
+    scrollback.length = Math.min(scrollback.length, 20);
+  }
+  function showHistoryAt(idx) {
+    const h = normalizeHistItem(S.history[idx]);
+    comp.histIdx = idx;
+    comp.toks = h.toks.slice();
+    comp.cur = comp.toks.length;
+    if (h.result) {
+      comp.shown = {
+        value: h.result.value, how: h.result.how || 'norm',
+        pair: h.result.pair, text: h.result.text ?? undefined,
+        label: h.result.label ?? h.toks.join(''), fromHist: true
+      };
+    } else {
+      comp.shown = null;
+    }
+  }
+  // 自然表示（MthIO）用の入力式 HTML 生成（分数・ルート・上付き文字を見やすく組版）
+  function formatMthExprHtml(toks, curPos) {
+    const pieces = toks.map((tk, idx) => {
+      let s = esc(tk);
+      if (tk === '²') s = '<span class="mth-sup">2</span>';
+      else if (tk === '³') s = '<span class="mth-sup">3</span>';
+      else if (tk === '⁻¹') s = '<span class="mth-sup">-1</span>';
+      else if (tk === '⌟') s = '<span style="margin:0 1px;font-weight:700">／</span>';
+      if (idx === curPos) return '<span class="cur">' + s + '</span>';
+      return s;
+    });
+    if (curPos === toks.length) pieces.push('<span class="cur">&nbsp;</span>');
+    return pieces.join('');
+  }
   function renderComp() {
     const text = compText();
     const curIdx = comp.shown ? -1 : comp.toks.slice(0, comp.cur).join('').length;
@@ -268,16 +391,27 @@
       while (ls.length < extra) ls.unshift(line(''));
       return ls.slice(-extra);
     };
-    if (!r) { paint(older().concat(wrapWithCursor(text, curIdx, 4))); return; }
-    const lines = wrapWithCursor(r.label ?? text, -1, r.pair ? 2 : 3);
-    while (lines.length < (r.pair ? 2 : 3)) lines.push(line(''));
+    if (!r) {
+      if (S.ioMode === 'MthIO' && comp.toks.length) {
+        const mthLines = [line('', { html: formatMthExprHtml(comp.toks, comp.cur), cls: 'mth-in' })];
+        while (mthLines.length < 4) mthLines.push(line(''));
+        paint(older().concat(mthLines));
+        return;
+      }
+      paint(older().concat(wrapWithCursor(text, curIdx, 4)));
+      return;
+    }
+    const useSym = r.how === 'sym' && r.sym;
+    const lines = S.ioMode === 'MthIO' && !r.label
+      ? [line('', { html: formatMthExprHtml(comp.toks, -1), cls: 'mth-in' })]
+      : wrapWithCursor(r.label ?? text, -1, r.pair ? 2 : 3);
+    while (lines.length < (r.pair ? 2 : useSym ? 2 : 3)) lines.push(line(''));
     if (r.pair) {
       lines.push(line(r.pair.a[0] + '=' + E.formatNumber(r.pair.a[1], S.disp)), line(r.pair.b[0] + '=' + (r.pair.angleB && r.how === 'dms' ? E.formatDMS(r.pair.b[1]) : E.formatNumber(r.pair.b[1], S.disp))));
-    } else lines.push(line(r.text ?? fmtVal(r.value, r.how), { right: true }));
-    if (!scrollback.length || scrollback[0].obj !== r) {
-      scrollback.unshift({ obj: r, label: String(r.label ?? text), value: r.pair ? r.pair.a[0] + '=' + E.formatNumber(r.pair.a[1], S.disp) : (r.text ?? fmtVal(r.value, r.how)) });
-      scrollback.length = Math.min(scrollback.length, 20);
-    }
+    } else if (useSym) {
+      lines.push(line('', { html: r.sym.html, right: true, cls: 'mth-ans' }));
+    } else lines.push(line(r.text ?? fmtVal(r.value, r.how, r.fracMode, r.engShift), { right: true }));
+    if (!r.fromHist) pushScrollback(r, text);
     paint(older().concat(lines));
   }
   function compInsert(s) {
@@ -286,48 +420,71 @@
       comp.toks = cont ? ['Ans'] : [];
       comp.cur = comp.toks.length; comp.shown = null;
     }
-    comp.toks.splice(comp.cur, 0, s); comp.cur++;
+    if (overwrite && S.ioMode !== 'MthIO' && comp.cur < comp.toks.length) comp.toks.splice(comp.cur, 1, s);
+    else comp.toks.splice(comp.cur, 0, s);
+    comp.cur++;
     comp.histIdx = -1;
   }
-  function compEvaluate(text, label) {
+  function compEvaluate(text, label, forceDecimal) {
     const k = text.lastIndexOf('→');
     let target = null, expr = text;
     if (k >= 0 && !/[:◢?"]/.test(text)) { target = text.slice(k + 1).trim(); expr = text.slice(0, k); }
+    const useCplx = window.FxMathX && (FxMathX.hasComplexSyntax(expr) || (expr.includes('Ans') && S.vars.AnsCplx && Math.abs(S.vars.AnsCplx.im) > 1e-12));
+    if (useCplx && !target) {
+      const r = FxMathX.evalComplex(expr, { vars: S.vars, angle: S.angle, disp: S.disp, engOn: S.engOn, cplxMode: S.cplxMode });
+      S.vars.Ans = r.value;
+      S.vars.AnsCplx = Math.abs(r.complex.im) > 1e-12 ? r.complex : null;
+      comp.shown = { value: r.value, how: 'norm', text: r.text, label, complex: r.complex };
+      return comp.shown;
+    }
     const r = E.evaluate(expr, ctxComp());
+    S.vars.AnsCplx = null;
     if (target) {
       if (/^[A-Z]$/.test(target)) S.vars[target] = r.value;
       else if (target === 'DimZ') MEM.setDim(S.vars, r.value);
       else { const m = target.match(/^([A-Z])\[(.+?)\]?$/); if (!m) throw new E.CalcError('Syntax ERROR', '代入先'); MEM.set(S.vars, MEM.indexOf(m[1], E.evaluate(m[2], ctxComp()).value), r.value); }
     }
     S.vars.Ans = r.value;
-    comp.shown = { value: r.value, how: r.dms ? 'dms' : 'norm', pair: r.pair, label };
+    const sym = (S.ioMode === 'MthIO' && !forceDecimal && !r.dms && !r.pair && S.disp.mode === 'Norm') ? E.toSymbolic(r.value, S.fracMode) : null;
+    comp.shown = { value: r.value, how: r.dms ? 'dms' : sym ? 'sym' : 'norm', sym, pair: r.pair, label };
+    return comp.shown;
   }
-  function pushHistory(toks) {
-    if (!toks.length) return;
-    S.history = S.history.filter(h => h.join('') !== toks.join(''));
-    S.history.unshift(toks.slice());
-    S.history = S.history.slice(0, 40);
-  }
+  // 単独でカッコ付き関数を入力して EXE を押したとき自動で Ans を引数にする（実機 p.29）
+  const UNARY_OPEN_FN = /^(√\(|∛\(|sin\(|cos\(|tan\(|sin⁻¹\(|cos⁻¹\(|tan⁻¹\(|sinh\(|cosh\(|tanh\(|sinh⁻¹\(|cosh⁻¹\(|tanh⁻¹\(|log\(|ln\(|10\^\(|e\^\(|Abs\(|Int\(|Intg\(|Frac\(|Rnd\(|Not\(|Neg\(|Arg\(|Conjg\(|ReP\(|ImP\()$/;
   const PROGLIKE = /[:◢?"]|(^|[^A-Za-z])(If|For|While|Do|Lbl|Goto|Prog|Locate|Cls|Isz|Dsz|Return|Stop|Deg|Rad|Gra|Fix|Sci|Norm|ClrMemory)([^a-z]|$)/;
-  function compExe() {
+  function compExe(forceDecimal) {
     if (!comp.toks.length) {
-      if (comp.shown && S.history[0]) comp.toks = S.history[0].slice();
+      if (comp.shown && S.history[0]) comp.toks = normalizeHistItem(S.history[0]).toks.slice();
       else return;
     }
+    if (comp.toks.length === 1 && UNARY_OPEN_FN.test(comp.toks[0])) {
+      comp.toks.push('Ans', ')');
+    }
     const toks = comp.toks.slice(), text = toks.join('');
-    pushHistory(toks);
-    if (PROGLIKE.test(text)) { startRun({ name: '(COMP)', mode: 'COMP', source: text }, 'comp'); return; }
-    try { compEvaluate(text); comp.cur = comp.toks.length; save(); }
-    catch (e) { showError(e, 'comp', text); }
+    const prevAns = S.vars.Ans;
+    if (PROGLIKE.test(text)) { pushHistory(toks, null, prevAns); startRun({ name: '(COMP)', mode: 'COMP', source: text }, 'comp'); return; }
+    try {
+      const shown = compEvaluate(text, undefined, forceDecimal);
+      pushHistory(toks, shown, prevAns);
+      comp.cur = comp.toks.length;
+      comp.histIdx = 0;
+      save();
+    } catch (e) { showError(e, 'comp', text); }
   }
   function compStore(letter) {
     try {
-      const text = comp.shown ? 'Ans' : compText();
+      const prevAns = S.vars.Ans;
+      const fromShown = !!comp.shown;
+      const baseToks = fromShown ? ['Ans'] : comp.toks.slice();
+      const text = fromShown ? 'Ans' : compText();
       const r = E.evaluate(text || 'Ans', ctxComp());
       S.vars[letter] = r.value; S.vars.Ans = r.value;
-      if (!comp.shown) pushHistory(comp.toks);
-      comp.toks = comp.shown ? [] : comp.toks;
-      comp.shown = { value: r.value, how: r.dms ? 'dms' : 'norm', label: (comp.shown ? 'Ans' : text) + '→' + letter, noAns: false };
+      const lbl = (fromShown ? 'Ans' : text) + '→' + letter;
+      comp.toks = baseToks.concat(['→', letter]);
+      comp.cur = comp.toks.length;
+      comp.shown = { value: r.value, how: r.dms ? 'dms' : 'norm', label: lbl, noAns: false };
+      pushHistory(comp.toks, comp.shown, prevAns);
+      comp.histIdx = 0;
       save();
     } catch (e) { showError(e, 'comp', compText()); }
   }
@@ -336,54 +493,103 @@
     S.vars.Ans = v;
     comp.toks = [letter]; comp.cur = 1;
     comp.shown = { value: v, how: 'norm', label: letter };
+    comp.histIdx = -1;
     save();
   }
   function compMemory(sign) {
     try {
-      const text = comp.shown ? 'Ans' : compText();
+      const prevAns = S.vars.Ans;
+      const fromShown = !!comp.shown;
+      const text = fromShown ? 'Ans' : compText();
       if (!text) return;
       const r = E.evaluate(text, ctxComp());
       S.vars.M = (S.vars.M || 0) + sign * r.value; S.vars.Ans = r.value;
-      if (!comp.shown) pushHistory(comp.toks);
+      if (!fromShown) comp.toks = comp.toks.slice();
+      else comp.toks = ['Ans'];
+      comp.cur = comp.toks.length;
       comp.shown = { value: r.value, how: r.dms ? 'dms' : 'norm', label: text + (sign > 0 ? 'M+' : 'M−') };
+      pushHistory(comp.toks, comp.shown, prevAns);
+      comp.histIdx = 0;
       save();
     } catch (e) { showError(e, 'comp', compText()); }
   }
   function compKey(k) {
     const id = k.id;
-    if (id === 'EXE') { if (shift) return compInsert('◢'); return compExe(); }
-    if (id === 'AC') { comp = { toks: [], cur: 0, shown: null, histIdx: -1 }; return; }
+    if (id === 'EXE') {
+      if (shift) {
+        if (S.ioMode === 'MthIO' && !PROGLIKE.test(compText())) return compExe(true);
+        return compInsert('◢');
+      }
+      return compExe(false);
+    }
+    if (id === 'AC') { comp = { toks: [], cur: 0, shown: null, histIdx: -1 }; scrollback.length = 0; return; }
     if (id === 'DEL') {
-      if (comp.shown) { comp.toks = comp.toks.length ? comp.toks : (S.history[0] || []).slice(); comp.cur = comp.toks.length; comp.shown = null; }
-      if (comp.cur > 0) { comp.toks.splice(comp.cur - 1, 1); comp.cur--; }
+      if (shift) {
+        if (S.ioMode === 'MthIO') { toast('自然表示では挿入モード固定です'); return; }
+        overwrite = !overwrite;
+        toast(overwrite ? '上書きモード（OVR）' : '挿入モード（INS）', 1500);
+        return;
+      }
+      if (comp.shown) {
+        if (!comp.toks.length && S.history[0]) comp.toks = normalizeHistItem(S.history[0]).toks.slice();
+        comp.cur = comp.toks.length; comp.shown = null; comp.histIdx = -1;
+      }
+      if (overwrite && S.ioMode !== 'MthIO' && comp.cur < comp.toks.length) {
+        comp.toks.splice(comp.cur, 1);
+      } else if (comp.cur > 0) {
+        comp.toks.splice(comp.cur - 1, 1); comp.cur--;
+      }
       return;
     }
     if (id === 'LEFT' || id === 'RIGHT') {
-      if (comp.shown) { comp.toks = comp.toks.length ? comp.toks : (S.history[0] || []).slice(); comp.cur = id === 'LEFT' ? comp.toks.length : 0; comp.shown = null; return; }
+      if (comp.shown) {
+        if (!comp.toks.length && S.history[0]) comp.toks = normalizeHistItem(S.history[0]).toks.slice();
+        comp.cur = id === 'LEFT' ? comp.toks.length : 0;
+        comp.shown = null;
+        comp.histIdx = -1;
+        return;
+      }
       comp.cur = Math.max(0, Math.min(comp.toks.length, comp.cur + (id === 'LEFT' ? -1 : 1)));
       return;
     }
     if (id === 'UP' || id === 'DOWN') {
       if (!S.history.length) return;
-      comp.histIdx = Math.max(-1, Math.min(S.history.length - 1, comp.histIdx + (id === 'UP' ? 1 : -1)));
-      comp.toks = comp.histIdx < 0 ? [] : S.history[comp.histIdx].slice();
-      comp.cur = comp.toks.length; comp.shown = null;
+      if (id === 'UP') {
+        const next = comp.histIdx < 0 ? 0 : Math.min(S.history.length - 1, comp.histIdx + 1);
+        showHistoryAt(next);
+      } else {
+        if (comp.histIdx < 0) showHistoryAt(S.history.length - 1);
+        else if (comp.histIdx > 0) showHistoryAt(comp.histIdx - 1);
+      }
       return;
     }
     if (id === 'DMS' && !shift && comp.shown && !comp.shown.pair) { comp.shown.how = comp.shown.how === 'dms' ? 'norm' : 'dms'; return; }
     if (id === 'DMS' && !shift && comp.shown && comp.shown.pair) { comp.shown.how = comp.shown.how === 'dms' ? 'norm' : 'dms'; return; }
-    if (id === 'SD' && !shift) {
-      if (comp.shown && !comp.shown.pair) {
-        if (comp.shown.how === 'frac') comp.shown.how = 'norm';
-        else if (E.toFraction(comp.shown.value)) comp.shown.how = 'frac';
-        else toast('分数で表せない値です');
+    if (id === 'SD') {
+      if (shift && comp.shown && !comp.shown.pair) {
+        if (E.toFraction(comp.shown.value, 'dc')) {
+          const curFm = comp.shown.fracMode || S.fracMode;
+          comp.shown.how = 'frac';
+          comp.shown.fracMode = curFm === 'dc' ? 'abc' : 'dc';
+        } else toast('分数で表せない値です');
+        return;
       }
-      return;
+      if (!shift && comp.shown && !comp.shown.pair) {
+        if (comp.shown.how === 'sym' || comp.shown.how === 'frac') comp.shown.how = 'norm';
+        else {
+          const sym = S.ioMode === 'MthIO' ? E.toSymbolic(comp.shown.value, S.fracMode) : null;
+          if (sym) { comp.shown.sym = sym; comp.shown.how = 'sym'; }
+          else if (E.toFraction(comp.shown.value, S.fracMode)) { comp.shown.how = 'frac'; comp.shown.fracMode = S.fracMode; }
+          else toast('分数・自然表示に変換できない値です');
+        }
+        return;
+      }
+      if (!shift) return;
     }
     if (id === 'MPLUS') return compMemory(shift ? -1 : 1);
     if (id === 'CALC') return startCalc();
     if (id === 'SOLVE') return startSolve();
-    if (id === 'CPLX') { toast('複素数 i は未対応です'); return; }
+    if (id === 'CPLX') { if (shift) compInsert('i'); return; }
     const s = shift ? k.sins : k.ins;
     if (s) compInsert(s);
   }
@@ -402,19 +608,19 @@
       return;
     }
     const where = e.prog ? (e.prog + (e.line ? ' ' + e.line + '行' : '')) : '';
-    paint([line(e.kind, { inv: true }), line(e.detail || where, { small: true }), line(e.detail && where ? where : '[AC] :Cancel', { small: true }), line(errState.back === 'comp' || errState.back === 'edit' ? '[◀][▶]:Goto' : '[EXIT]:戻る', { small: true })]);
+    paint([line(e.kind, { inv: true }), line(e.detail || where, { small: true }), line(e.detail && where ? where : '[AC] :Cancel', { small: true }), line(errState.back === 'comp' || errState.back === 'edit' ? '[EXIT][◀][▶]:Goto' : '[EXIT]:戻る', { small: true })]);
   }
   function errorKey(k) {
     const back = errState.back;
-    if ((k.id === 'LEFT' || k.id === 'RIGHT') && back === 'comp') {
-      mode = 'comp'; comp.shown = null;
+    if ((k.id === 'LEFT' || k.id === 'RIGHT' || k.id === 'EXIT') && back === 'comp') {
+      mode = 'comp'; comp.shown = null; comp.histIdx = -1;
       if (errState.e.pos !== undefined) { let n = 0, c = 0; while (c < comp.toks.length && n + comp.toks[c].length <= errState.e.pos) { n += comp.toks[c].length; c++; } comp.cur = c; }
       else comp.cur = comp.toks.length;
       return;
     }
-    if ((k.id === 'LEFT' || k.id === 'RIGHT') && back === 'edit' && errState.prog) { openEditor(errState.prog, errState.e.line); return; }
+    if ((k.id === 'LEFT' || k.id === 'RIGHT' || k.id === 'EXIT') && back === 'edit' && errState.prog) { openEditor(errState.prog, errState.e.line); return; }
     if (k.id === 'AC' || k.id === 'EXIT' || k.id === 'EXE' || k.id === 'LEFT' || k.id === 'RIGHT') {
-      if (back === 'comp') { mode = 'comp'; comp.shown = null; if (k.id === 'AC') comp.toks = []; comp.cur = comp.toks.length; }
+      if (back === 'comp') { mode = 'comp'; comp.shown = null; comp.histIdx = -1; if (k.id === 'AC') comp.toks = []; comp.cur = comp.toks.length; }
       else if (back === 'calc') { mode = 'calc'; calc.phase = 'input'; }
       else if (back === 'solve') { mode = 'solve'; solve.phase = 'input'; }
       else if (back === 'fmla') { mode = 'fmla'; fm.phase = 'input'; }
@@ -425,7 +631,7 @@
 
   // ---- 汎用メニュー（4行の液晶に一覧を出し、▲▼・数字・タップで選ぶ） ------
   function openMenu(title, items, opt = {}) {
-    menu = { title, items, sel: 0, top: 0, back: opt.back || null, numbered: opt.numbered !== false, onKey: opt.onKey || null };
+    menu = { title, items, sel: 0, top: 0, back: opt.back || null, numbered: opt.numbered !== false, onKey: opt.onKey || null, onFunc: opt.onFunc || null, tabs: opt.tabs || null, alphaSearch: !!opt.alphaSearch };
     mode = 'menu';
   }
   // メニューは液晶を大きく広げ、指で選びやすい一覧にする（短い項目はボタンを並べる）
@@ -439,17 +645,19 @@
     }
     const hasDesc = m.items.some(it => it.desc || it.help || it.title);
     const showDesc = hasDesc && S.showDesc !== false;
-    const short = !showDesc && m.items.length > 6 && m.items.every(it => Array.from(it.label).length <= 9 && !it.head);
+    const short = !showDesc && m.items.length > 6 && m.items.every(it => Array.from(it.label).length <= 9 && !it.head && !it.sep);
     // it.head：その項目の前に出す見出し（アプリ版／電卓実機併用 の区切り）
-    const items = m.items.map((it, i) => (it.head ? '<div class="mgroup' + (it.headClass ? ' ' + it.headClass : '') + '"><b>' + esc(it.head) + '</b>'
+    const items = m.items.map((it, i) => (it.sep ? '<div class="msep"></div>' : '') + (it.head ? '<div class="mgroup' + (it.headClass ? ' ' + it.headClass : '') + '"><b>' + esc(it.head) + '</b>'
       + (it.headNote ? '<span>' + esc(it.headNote) + '</span>' : '') + '</div>' : '') +
       '<div class="mrow' + (showDesc ? ' desc' : '') + '"><button type="button" class="mi' + (i === m.sel ? ' sel' : '') + '" data-tap="' + i + '">' +
       (m.numbered && i < 9 ? '<span class="no">' + (i + 1) + '</span>' : '') + '<span class="lbw">'
       + (showDesc && it.title ? '<span class="tt">' + esc(it.title) + '</span><span class="lb sub">' + esc(it.label) + '</span>' : '<span class="lb">' + esc(it.label) + '</span>')
       + (showDesc && it.desc ? '<span class="ds">' + esc(it.desc) + '</span>' : '') + '</span></button>'
       + (showDesc && it.help ? '<button type="button" class="mhelp" data-tap="h' + i + '" aria-label="' + esc(it.label) + ' の解説">？</button>' : '') + '</div>').join('');
+    const tabsHtml = m.tabs ? m.tabs.map((tb, ti) => '<button type="button" class="mtab' + (tb.on ? ' on' : '') + '" data-tap="tab' + ti + '">' + esc(tb.label) + '</button>').join('') : '';
     $('screen').innerHTML =
       '<div class="menu-head"><button type="button" class="mback" data-tap="back">◀ 戻る</button><b>' + esc(m.title) + '</b>'
+      + tabsHtml
       + (hasDesc ? '<button type="button" class="mdesc' + (showDesc ? ' on' : '') + '" data-tap="desc" title="説明を出す・隠す">説明 ' + (showDesc ? '表示' : '隠す') + '</button>' : '')
       + '<span class="mcount">' + m.items.length + '件</span></div>' +
       '<div class="menu-list' + (short ? ' grid' : '') + '">' + (items || '<div class="empty">（なし）</div>') + '</div>';
@@ -468,14 +676,18 @@
     if (m.onKey && m.onKey(k)) return;
     if (m.numbered && /^[1-9]$/.test(id) && !alpha && !alock) { const i = Number(id) - 1; if (m.items[i]) { m.sel = i; m.items[i].act(); } return; }
     const ch = alphaChar(k);
-    if ((alpha || alock) && ch && /[A-Z]/.test(ch)) { const i = m.items.findIndex(it => (it.key || it.label).toUpperCase().startsWith(ch)); if (i >= 0) m.sel = i; }
+    if ((alpha || alock || m.alphaSearch) && ch && /[A-Z]/.test(ch)) {
+      const i = m.items.findIndex(it => !it.isFav && (it.key || it.label).toUpperCase().startsWith(ch));
+      if (i >= 0) m.sel = i;
+    }
   }
 
   // ---- FUNCTION（関数・命令の一覧） -----------------------------------
   const FN_GROUPS = [
-    ['MATH 数学', ['Abs(', 'Int(', 'Intg(', 'Frac(', 'Rnd(', 'x⁻¹|⁻¹', 'x!|!', 'x³|³', '∛(', 'ˣ√(', 'nPr|ℙ', 'nCr|ℂ', 'Ran#', 'RanInt#(', 'Pol(', 'Rec(', 'GCD(', 'LCM(', '%', 'π', 'e', 'sinh(', 'cosh(', 'tanh(', 'sinh⁻¹(', 'cosh⁻¹(', 'tanh⁻¹(', 'log(a,b)|log(']],
+    ['MATH 数学', ['∫(式,a,b)|∫(', 'd/dx(式,a)|d/dx(', 'd²/dx²(式,a)|d²/dx²(', 'Σ(式,a,b)|Σ(', 'Abs(', 'Int(', 'Intg(', 'Frac(', 'Rnd(', 'x⁻¹|⁻¹', 'x!|!', 'x³|³', '∛(', 'ˣ√(', 'nPr|ℙ', 'nCr|ℂ', 'Ran#', 'RanInt#(', 'Pol(', 'Rec(', 'GCD(', 'LCM(', '%', 'π', 'e', 'sinh(', 'cosh(', 'tanh(', 'sinh⁻¹(', 'cosh⁻¹(', 'tanh⁻¹(', 'log(a,b)|log(']],
+    ['CMPLX 複素数', ['i', '∠', 'Arg(', 'Conjg(', 'ReP(', 'ImP(', '▸r∠θ', '▸a+bi']],
     ['PROG 命令', ['?', '→', '◢', ':', '"', '⇒', '=', '≠', '>', '≥', '<', '≤', 'If |If ', 'Then |Then ', 'Else |Else ', 'IfEnd', 'For →I To |For ', ' To | To ', ' Step | Step ', 'Next', 'While |While ', 'WhileEnd', 'Do', 'LpWhile |LpWhile ', 'Lbl |Lbl ', 'Goto |Goto ', 'Prog "|Prog "', 'Return', 'Stop', 'Break', 'Isz |Isz ', 'Dsz |Dsz ', 'Locate |Locate ', 'Cls', 'Getkey', ' And | And ', ' Or | Or ', ' Xor | Xor ', 'Not(', 'Z[|Z[', ']', 'DimZ', 'ClrMemory']],
-    ['ANGLE 角度', ['°', '▸DMS', 'Deg', 'Rad', 'Gra']],
+    ['ANGLE 角度', ['°', 'ʳ（ラジアン）|ʳ', 'ᵍ（グラード）|ᵍ', '▸DMS', 'Deg', 'Rad', 'Gra']],
     ['DISP 表示', ['Fix |Fix ', 'Sci |Sci ', 'Norm |Norm ']]
   ];
   // FUNCTION の説明：[何をするか（一覧に出す 1 行）, 使い方と例（？で開く）]
@@ -532,7 +744,9 @@
     'DimZ': ['拡張変数 Z[ ] の数を決める', '数→DimZ\n例：50→DimZ（Z[1]〜Z[50] が使える）\nDimZ だけを書くと今の数'],
     'ClrMemory': ['変数を全部 0 にする', 'ClrMemory\n注意：ほかのプログラムが使っている値も消える'],
     // 角度
-    '°': ['度分秒で入れる', '度°分°秒°\n例：45°30°15°（45 度 30 分 15 秒）'],
+    '°': ['度（°）または度分秒', '度°分°秒°、または数値°\n例：45°30°15°（45 度 30 分 15 秒）'],
+    'ʳ（ラジアン）': ['角度をラジアンとして扱う記号', '例：Deg モードで sin(π÷2ʳ) → 1'],
+    'ᵍ（グラード）': ['角度をグラードとして扱う記号', '例：Deg モードで sin(100ᵍ) → 1'],
     '▸DMS': ['答えを度分秒で表示', '値▸DMS\n例：45.5041▸DMS → 45°30′15″'],
     'Deg': ['角度の単位を度にする', 'Deg（プログラムの初めに書くとよい）'], 'Rad': ['角度の単位をラジアンにする', 'Rad'], 'Gra': ['角度の単位をグラードにする', 'Gra'],
     // 表示
@@ -544,13 +758,44 @@
     const ins = s => { mode = menuBackMode; insertText(s); };
     const menuBackMode = mode === 'menu' ? 'comp' : mode;
     const back = () => { mode = menuBackMode; };
-    openMenu('FUNCTION', FN_GROUPS.map(([g, list]) => ({
+    const items = FN_GROUPS.map(([g, list]) => ({
       label: g, act: () => openMenu(g, list.map(x => {
         const [lab, val] = x.includes('|') ? x.split('|') : [x, x];
         const name = lab.trim() || lab, h = FN_HELP[name] || [];
         return { label: name, desc: h[0], help: h[1] ? name + '\n' + h[0] + '\n\n' + h[1] : '', act: () => ins(val) };
       }), { back: () => openFunction() })
-    })), { back });
+    }));
+    items.push({
+      label: 'ENG 工学記号・変換',
+      desc: 'ENG変換（指数3桁シフト）と f/p/n/μ/m/k/M/G/T/P',
+      act: () => {
+        const engItems = [];
+        if (menuBackMode === 'comp' && comp.shown && !comp.shown.pair && Number.isFinite(comp.shown.value)) {
+          engItems.push(
+            { label: 'ENG →（指数を3減らす）', desc: '表示の指数を右へシフト', act: () => { comp.shown.how = 'eng'; comp.shown.engShift = (comp.shown.engShift || 0) - 1; mode = 'comp'; } },
+            { label: '← ENG（指数を3増やす）', desc: '表示の指数を左へシフト', act: () => { comp.shown.how = 'eng'; comp.shown.engShift = (comp.shown.engShift || 0) + 1; mode = 'comp'; } }
+          );
+        }
+        const syms = [['f', '10⁻¹⁵（フェムト）'], ['p', '10⁻¹²（ピコ）'], ['n', '10⁻⁹（ナノ）'], ['μ', '10⁻⁶（マイクロ）'], ['m', '10⁻³（ミリ）'], ['k', '10³（キロ）'], ['ᴍ', '10⁶（メガ）'], ['ɢ', '10⁹（ギガ）'], ['ᴛ', '10¹²（テラ）'], ['ᴘ', '10¹⁵（ペタ）']];
+        for (const [sym, ds] of syms) engItems.push({ label: sym, desc: ds, act: () => ins(sym) });
+        openMenu('ENG 工学記号・変換', engItems, { back: () => openFunction(), numbered: false });
+      }
+    });
+    items.push({
+      label: 'CONST 科学定数（40種）',
+      desc: '光速度 c₀・重力加速度 g₀・アボガドロ定数など',
+      act: () => openMenu('CONST 科学定数（40種）', E.CONST_LIST.map(([sym, val, jp, pg], idx) => ({
+        label: sym + '  ' + jp, key: sym,
+        desc: pg + '-' + ((idx % 8) + 1) + '：' + E.formatNumber(val, { mode: 'Norm', n: 1 }),
+        act: () => ins(sym)
+      })), { back: () => openFunction(), numbered: false, alphaSearch: true })
+    });
+    items.push({
+      label: 'MATRIX 行列計算（Mat A〜F）',
+      desc: '行列の入力・加減乗・行列式 Det・転置 Trn・逆行列',
+      act: () => { mode = menuBackMode; openMatrixMode(); }
+    });
+    openMenu('FUNCTION', items, { back });
   }
   // 説明を見る画面（メニューの上に出す。EXE・EXIT・戻るで閉じる）
   function openHelpView(title, text) { menu.view = { title, text }; }
@@ -592,7 +837,11 @@
       html += '<div class="tb-row"><span class="nm">Z[ ]</span><span class="vl">' + (S.vars.__dim || 0) + ' 個</span></div>';
     } else if (tab === 'hist') {
       if (!S.history.length) html = '<div class="tb-empty">まだ計算の履歴がありません</div>';
-      S.history.forEach((t, i) => { html += '<div class="tb-row" data-hist="' + i + '" style="cursor:pointer"><span class="nm">' + esc(t.join('')) + '</span></div>'; });
+      histList().forEach((h, i) => {
+        const val = h.result ? (h.result.pair ? h.result.pair.a[0] + '=' + E.formatNumber(h.result.pair.a[1], S.disp) : (h.result.text ?? fmtVal(h.result.value, h.result.how))) : '';
+        const ansNote = h.ansVal != null ? ' <small class="ds">（Ans=' + esc(h.ansVal) + '）</small>' : '';
+        html += '<div class="tb-row" data-hist="' + i + '" style="cursor:pointer"><span class="nm">' + esc(h.toks.join('')) + ansNote + '</span>' + (val ? '<span class="vl">' + esc(val) + '</span>' : '') + '</div>';
+      });
     }
     body.innerHTML = html;
   }
@@ -612,7 +861,7 @@
         openMenu('プログラム', [{ label: p.name, title: md.title, desc: md.summary, help: txt, act: () => {} }], { back: () => { mode = 'comp'; } });
         openHelpView(md.title || p.name, txt);
       } else if (hi) {
-        mode = 'comp'; comp.toks = S.history[Number(hi.dataset.hist)].slice(); comp.cur = comp.toks.length; comp.shown = null;
+        mode = 'comp'; showHistoryAt(Number(hi.dataset.hist));
       } else return;
       render();
     });
@@ -643,27 +892,27 @@
     return -1;
   }
   function startCalc() {
-    let toks = comp.toks.length ? comp.toks : (S.history[0] || []);
+    let toks = comp.toks.length ? comp.toks : (S.history[0] ? normalizeHistItem(S.history[0]).toks : []);
     if (!toks.length) { toast('式を入れてから CALC を押します'); return; }
     const text = toks.join(''), { comment, body } = parseFormulaText(text);
     let resultVar = null, expr = body;
     const m = body.match(/^([A-Z])\s*=\s*(.+)$/);
     if (m) { resultVar = m[1]; expr = m[2]; }
     const vars = E.variablesIn(expr);
-    pushHistory(toks); comp.toks = toks.slice(); comp.cur = toks.length;
+    pushHistory(toks, null, S.vars.Ans); comp.toks = toks.slice(); comp.cur = toks.length;
     calc = { kind: 'calc', text, comment, expr, resultVar, vars, idx: 0, editing: null, phase: vars.length ? 'input' : 'result' };
     mode = 'calc';
     if (!vars.length) calcCompute();
   }
   function startSolve() {
-    let toks = comp.toks.length ? comp.toks : (S.history[0] || []);
+    let toks = comp.toks.length ? comp.toks : (S.history[0] ? normalizeHistItem(S.history[0]).toks : []);
     if (!toks.length) { toast('方程式を入れてから SOLVE を押します'); return; }
     const text = toks.join(''), { comment, body } = parseFormulaText(text);
     const k = topLevelEq(body);
     const lhs = k >= 0 ? body.slice(0, k) : body, rhs = k >= 0 ? body.slice(k + 1) : '0';
     const vars = E.variablesIn(body);
     if (!vars.length) { toast('変数（A〜Z）を含む式にしてください'); return; }
-    pushHistory(toks); comp.toks = toks.slice(); comp.cur = toks.length;
+    pushHistory(toks, null, S.vars.Ans); comp.toks = toks.slice(); comp.cur = toks.length;
     solve = { kind: 'solve', text, comment, lhs, rhs, vars, idx: vars.length - 1, editing: null, phase: 'input', result: null };
     // 解く変数は最後の変数を初期選択（実機は反転表示で選ぶ）。X があれば X。
     const xi = vars.indexOf('X'); if (xi >= 0) solve.idx = xi;
@@ -791,28 +1040,59 @@
     solve.phase = 'result'; save();
   }
 
-  // ---- FMLA（内蔵公式・自作公式） --------------------------------------
+  // ---- FMLA（内蔵公式・自作公式：小文字・ギリシャ文字・添え字付き変数にも対応） --
   function userFormula(p) {
     const { comment, body } = parseFormulaText(p.source);
     const stmts = body.split(/[:\n]/).map(s => s.trim()).filter(Boolean);
     const outs = [], assigned = new Set(), inputs = [];
     for (const s of stmts) {
-      const m = s.match(/^([A-Z])\s*=\s*(.+)$/), expr = m ? m[2] : s;
-      for (const v of E.variablesIn(expr)) if (!assigned.has(v) && !inputs.includes(v)) inputs.push(v);
+      const m = s.match(/^(Δ[A-Za-z]|[A-Za-zα-ωΑ-Ω][0-9a-z]?)\s*=\s*(.+)$/), expr = m ? m[2] : s;
+      const vs = E.formulaVariablesIn ? E.formulaVariablesIn(expr) : E.variablesIn(expr);
+      for (const v of vs) if (!assigned.has(v) && !inputs.includes(v)) inputs.push(v);
       if (m) assigned.add(m[1]);
       outs.push([m ? m[1] : 'Ans', '', expr]);
     }
     return { name: p.name, jp: comment || '自作公式', user: true, in: inputs.map(v => [v, '']), out: outs };
   }
+  function saveBuiltinFormulaDialog(f) {
+    const D = window.FxDialog;
+    if (!D) return;
+    const h = D.h;
+    const defName = f.name.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12) || 'FMLA1';
+    const inp = h('input', { class: 'sl-name', type: 'text', value: defName, maxlength: 12, autocomplete: 'off', 'aria-label': '保存する自作公式名' });
+    D.open({
+      title: 'Save formula（別名で保存）', width: 440,
+      body: h('div', {}, [h('p', { class: 'dlg-msg', text: '内蔵公式「' + f.name + '（' + f.jp + '）」を自作公式として保存します（12文字以内）。' }), inp]),
+      buttons: [{ label: 'やめる' }, { label: '保存して開く', kind: 'primary', onClick: () => {
+        const nm = inp.value.trim().toUpperCase();
+        if (!nm) { toast('名前を入れてください'); inp.focus(); return false; }
+        if (S.programs.some(p => p.name === nm)) { toast('同じ名前がすでにあります'); inp.focus(); return false; }
+        const src = f.expr || ('"' + f.name + '":' + f.out.map(o => o[0].replace(/[^A-Z]/gi, 'S')[0].toUpperCase() + '=' + f.in.map((x, idx) => LETTERS[idx % 26]).join('+')).join(':'));
+        const prog = { name: nm, mode: 'Formula', source: src };
+        S.programs.push(prog); save();
+        toast('自作公式「' + nm + '」を保存しました');
+        openProgList('RUN', nm, true);
+      } }]
+    });
+    setTimeout(() => { inp.focus(); inp.select(); }, 40);
+  }
   function openFmlaList() {
-    const items = FORMULAS.map(f => ({ label: f.name, key: f.name, act: () => startFmla(f) }));
-    for (const p of S.programs.filter(p => p.mode === 'Formula')) items.push({ label: p.name + ' ·FM', key: p.name, act: () => startFmla(userFormula(p)) });
-    openMenu('FMLA 公式', items, { numbered: false });
+    const items = FORMULAS.map(f => ({ label: f.name, key: f.name, desc: f.jp, builtin: f, act: () => startFmla(f) }));
+    for (const p of S.programs.filter(p => p.mode === 'Formula')) items.push({ label: p.name + ' ·FM', key: p.name, desc: '自作公式', act: () => startFmla(userFormula(p)) });
+    openMenu('FMLA 公式（' + FORMULAS.length + '種）', items, {
+      numbered: false, alphaSearch: true,
+      onFunc: () => {
+        const it = menu.items[menu.sel];
+        if (!it || !it.builtin) { toast('内蔵公式を選んでから FUNCTION を押すと別名保存できます'); return; }
+        saveBuiltinFormulaDialog(it.builtin);
+      }
+    });
   }
   function startFmla(f) {
+    if (!S.fmlaVars || typeof S.fmlaVars !== 'object') S.fmlaVars = {};
     const saved = S.fmlaVals[f.name] || {};
     const vals = {};
-    for (const [k] of f.in) vals[k] = f.user ? (S.vars[k] || 0) : (saved[k] ?? 0);
+    for (const [k] of f.in) vals[k] = f.user ? (/^[A-Z]$/.test(k) ? (S.vars[k] || 0) : (S.fmlaVars[k] ?? 0)) : (saved[k] ?? 0);
     fm = { kind: 'fmla', f, vars: f.in.map(x => x[0]), vals, idx: 0, editing: null, phase: f.in.length ? 'input' : 'out', outs: [], oi: 0 };
     mode = 'fmla';
     if (!f.in.length) fmlaCompute();
@@ -823,10 +1103,19 @@
     try {
       fm.outs = [];
       if (f.user) {
-        for (const k of fm.vars) S.vars[k] = fm.vals[k];
+        if (!S.fmlaVars || typeof S.fmlaVars !== 'object') S.fmlaVars = {};
+        const fvars = Object.assign({}, S.fmlaVars);
+        for (const k of fm.vars) {
+          if (/^[A-Z]$/.test(k)) S.vars[k] = fm.vals[k];
+          else { S.fmlaVars[k] = fm.vals[k]; fvars[k] = fm.vals[k]; }
+        }
+        const fctx = Object.assign({}, ctxComp(), { formulaVars: fvars });
         for (const [name, , expr] of f.out) {
-          const r = E.evaluate(expr, ctxComp());
-          if (name !== 'Ans') S.vars[name] = r.value;
+          const r = E.evaluate(expr, fctx);
+          if (name !== 'Ans') {
+            if (/^[A-Z]$/.test(name)) S.vars[name] = r.value;
+            else { S.fmlaVars[name] = r.value; fvars[name] = r.value; }
+          }
           S.vars.Ans = r.value;
           fm.outs.push({ name, label: '', value: r.value, how: r.dms ? 'dms' : 'norm' });
         }
@@ -886,15 +1175,89 @@
   }
 
   // ---- MODE・SETUP -----------------------------------------------------
+  function modeEnv() {
+    if (!S.modeData || typeof S.modeData !== 'object') S.modeData = {};
+    return {
+      getState: (key, def) => {
+        if (!S.modeData[key] || typeof S.modeData[key] !== 'object') S.modeData[key] = Object.assign({}, def);
+        return S.modeData[key];
+      },
+      save,
+      ctx: ctxComp,
+      fmt: v => E.formatNumber(v, S.disp, S.engOn),
+      setAns: v => { if (Number.isFinite(v)) { S.vars.Ans = v; save(); } }
+    };
+  }
+  function openSubMode(fn) {
+    if (!window.FxModes || !FxModes[fn]) { toast('拡張モードの部品を読めませんでした'); return; }
+    mode = 'comp';
+    FxModes[fn](modeEnv());
+  }
+  function openMatrixMode() {
+    if (!window.FxMathX) { toast('行列の部品を読めませんでした'); return; }
+    if (!S.matrices || typeof S.matrices !== 'object') S.matrices = {};
+    mode = 'comp';
+    FxMathX.openMatrix({
+      getMatrices: () => S.matrices,
+      save,
+      fmt: v => E.formatNumber(v, S.disp, S.engOn),
+      setAns: v => { if (Number.isFinite(v)) { S.vars.Ans = v; save(); } }
+    });
+  }
   function openMode() {
     setupReturn = 'comp';
     openMenu('MODE', [
       { label: 'COMP 通常計算', act: () => { mode = 'comp'; } },
+      { label: 'MATRIX 行列計算', desc: 'Mat A〜F（最大10×10）・Det・Trn・逆行列', act: openMatrixMode },
+      { label: 'BASE-N n進計算', desc: 'DEC/HEX/BIN/OCT・ビット演算', act: () => openSubMode('openBaseN') },
+      { label: 'SD 1変数統計', desc: '平均・標準偏差・正規分布確率', act: () => openSubMode('openSD') },
+      { label: 'REG 2変数統計・回帰', desc: '直線・対数・指数・べき乗・逆数・2次回帰', act: () => openSubMode('openREG') },
       { label: 'PROG プログラム', act: openProgMenu },
+      { label: 'RECUR 数列・漸化式', desc: '2項間・3項間漸化式と累積和テーブル', act: () => openSubMode('openRecur') },
+      { label: 'TABLE 数値テーブル', desc: '関数式 f(X) の数表（最大200行）', act: () => openSubMode('openTable') },
+      { label: 'EQN 方程式', desc: '2/3元連立1次・2次・3次方程式', act: () => openSubMode('openEqn') },
       { label: 'SETUP 設定', act: openSetup },
       { label: 'VAR 変数一覧', act: openVarList },
+      { label: 'MEMORY メモリー管理', desc: '使用量の確認・種別ごとの削除', act: openMemoryManager },
+      { label: 'SYSTEM 初期化', desc: '設定リセット・全初期化', act: openSystemMenu },
       { label: 'GENBA 測設・現場の座標', act: () => { mode = 'comp'; location.href = 'genba.html'; } }
     ]);
+  }
+  function estimateMemBytes() {
+    const progBytes = S.programs.reduce((s, p) => s + 24 + new TextEncoder().encode(p.source || '').length, 0);
+    const dim = S.vars.__dim || 0;
+    const zBytes = dim > 0 ? 26 + dim * 12 : 0;
+    return { progBytes, zBytes, total: progBytes + zBytes, free: Math.max(0, 28500 - progBytes - zBytes) };
+  }
+  function openMemoryManager() {
+    const mem = estimateMemBytes();
+    const progs = S.programs.filter(p => p.mode !== 'Formula');
+    const fmlas = S.programs.filter(p => p.mode === 'Formula');
+    openMenu('MEMORY（空き約 ' + mem.free + 'B / 28500B）', [
+      { label: '<PROGRAM>（' + progs.length + '本）', desc: '個別削除または一括削除', act: () => openProgList('DELETE', null, false) },
+      { label: '<FORMULA>（' + fmlas.length + '本）', desc: '自作公式の削除', act: () => openProgList('DELETE', null, true) },
+      { label: 'Alpha Memory（A〜Z）', desc: 'A〜Z・M を 0 に初期化', act: () => askConfirm('変数 A〜Z・M を 0 にしますか', () => { for (const L of LETTERS) S.vars[L] = 0; save(); toast('Alpha Memory を初期化しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: 'DimZ Memory（' + (S.vars.__dim || 0) + '個 / ' + mem.zBytes + 'B）', desc: '配列メモリー Z[ ] を削除', act: () => askConfirm('配列メモリー Z[ ] を削除しますか', () => { S.vars.__dim = 0; S.vars.__z = []; save(); toast('DimZ Memory を削除しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: '計算履歴（' + S.history.length + '件）', desc: '通常計算の履歴を消去', act: () => askConfirm('計算履歴 ' + S.history.length + ' 件を消去しますか', () => { S.history = []; scrollback.length = 0; comp.histIdx = -1; save(); toast('計算履歴を消去しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: '<MATRIX>（' + Object.keys(S.matrices || {}).filter(k => k !== 'Ans').length + '個）', desc: '行列データ（Mat A〜F）を削除', act: () => askConfirm('行列データ（Mat A〜F）をすべて削除しますか', () => { S.matrices = {}; save(); toast('行列データを削除しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: '<FMLA Variable>（' + Object.keys(S.fmlaVars || {}).length + '個）', desc: '自作公式用の専用変数を削除', act: () => askConfirm('自作公式の専用変数をすべて削除しますか', () => { S.fmlaVars = {}; save(); toast('公式用変数を削除しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: 'STAT / 拡張モードデータ', desc: 'SD・REG・EQN・TABLE・RECUR の入力を消去', act: () => askConfirm('拡張モード（SD・REG・EQN・TABLE・RECUR）の保存データを消去しますか', () => { S.modeData = {}; save(); toast('拡張モードデータを消去しました'); openMemoryManager(); }, openMemoryManager) },
+      { label: 'Setup 設定の初期化', desc: '角度・表示形式・桁数を初期値へ', act: () => askConfirm('設定（Setup）を初期状態に戻しますか', () => { resetSetupOnly(); openMemoryManager(); }, openMemoryManager) }
+    ], { numbered: false, back: openMode });
+  }
+  function resetSetupOnly() {
+    S.angle = 'Deg'; S.disp = { mode: 'Norm', n: 1 }; S.fracMode = 'dc'; S.engOn = false; S.ioMode = 'LineIO'; overwrite = false;
+    save(); toast('設定を初期状態に戻しました');
+  }
+  function openSystemMenu() {
+    openMenu('SYSTEM 初期化', [
+      { label: 'Reset Setup（設定を初期化）', desc: '角度=Deg・Norm1・d/c・EngOff へ戻す', act: () => askConfirm('設定（Setup）を初期化しますか', () => { resetSetupOnly(); mode = 'comp'; }, openSystemMenu) },
+      { label: 'Reset All（すべて初期化）', desc: 'プログラム・変数・履歴・設定を全消去', act: () => askConfirm('全データ（プログラム・変数・履歴）を初期化しますか', () => {
+        S = { vars: blankVars(), angle: 'Deg', disp: { mode: 'Norm', n: 1 }, fracMode: 'dc', ioMode: 'LineIO', engOn: false, keySound: S.keySound, keyVibe: S.keyVibe, favProgs: [], programs: samplePrograms(), history: [], fmlaVals: {}, migrated: true };
+        comp = { toks: [], cur: 0, shown: null, histIdx: -1 }; scrollback.length = 0; overwrite = false;
+        save(); toast('全データを初期化しました'); mode = 'comp';
+      }, openSystemMenu) }
+    ], { back: openMode });
   }
   // 設定を変えて、開く前の画面（計算・実行中の入力など）へ戻る
   let setupReturn = 'comp';
@@ -926,8 +1289,14 @@
     remember();
     const self = () => openSetup();
     openMenu('SETUP 設定', [
+      { label: '表示形式：' + (S.ioMode === 'MthIO' ? 'MthIO（自然表示）' : 'LineIO（ライン表示）'), desc: '自然表示では分数・√・π表示、挿入モード固定', act: () => { S.ioMode = S.ioMode === 'MthIO' ? 'LineIO' : 'MthIO'; if (S.ioMode === 'MthIO') overwrite = false; save(); toast('表示形式：' + S.ioMode); openSetup(); } },
       ...angleItems(),
       ...dispItems(self),
+      { label: '分数表示：' + (S.fracMode === 'abc' ? 'ab/c（帯分数）' : 'd/c（仮分数）'), act: () => { S.fracMode = S.fracMode === 'abc' ? 'dc' : 'abc'; save(); toast('分数表示：' + (S.fracMode === 'abc' ? 'ab/c（帯分数）' : 'd/c（仮分数）')); openSetup(); } },
+      { label: 'ENG記号：' + (S.engOn ? 'EngOn（使う）' : 'EngOff（使わない）'), act: () => { S.engOn = !S.engOn; save(); toast('ENG記号：' + (S.engOn ? 'EngOn' : 'EngOff')); openSetup(); } },
+      { label: '複素数表示：' + (S.cplxMode === 'polar' ? 'r∠θ（極座標）' : 'a+bi（直交座標）'), act: () => { S.cplxMode = S.cplxMode === 'polar' ? 'rect' : 'polar'; save(); toast('複素数表示：' + (S.cplxMode === 'polar' ? 'r∠θ' : 'a+bi')); openSetup(); } },
+      { label: 'タッチ音：' + (S.keySound !== false ? 'ON' : 'OFF') + '（本体ミュート連動）', act: () => { S.keySound = S.keySound === false; save(); if (S.keySound) playKeySound('EXE'); toast('タッチ音：' + (S.keySound ? 'ON' : 'OFF')); openSetup(); } },
+      { label: 'バイブ：' + (S.keyVibe !== false ? 'ON' : 'OFF'), act: () => { S.keyVibe = S.keyVibe === false; save(); if (S.keyVibe && navigator.vibrate) { try { navigator.vibrate(12); } catch {} } toast('バイブ：' + (S.keyVibe ? 'ON' : 'OFF')); openSetup(); } },
       { label: 'ClrMemory 変数を0に', act: () => askConfirm('A〜Z・Z[ ]・M を0にしますか', () => { const keep = S.vars.Ans; S.vars = blankVars(); S.vars.Ans = keep; save(); toComp(); toast('変数をクリアしました'); }, self) },
       { label: '配置', act: () => { toComp(); FxLayout.openSettings(); } },
       { label: '使い方（別タブ）', act: () => window.open('help.html', '_blank', 'noopener') }
@@ -975,32 +1344,85 @@
     ], { back: () => { mode = 'comp'; } });
   }
   const sortedPrograms = () => S.programs.slice().sort((a, b) => a.name.localeCompare(b.name, 'en'));
-  function openProgList(kind, selName) {
-    const list = sortedPrograms();
-    const title = { RUN: 'Prog List 実行', EDIT: 'Prog Edit 編集', DELETE: 'Delete 削除', EXPORT: 'Export 書出', CCL: 'CCL 電卓用（.ccl）' }[kind];
-    const items = list.map(p => ({
-      label: p.name + (p.mode === 'Formula' ? ' ·FM' : ''), key: p.name,
-      // プログラムの中の '説明 と '解説 の行（アプリだけが読む）
-      // '名前（日本語の名前）・'説明・'使い方・'変数・'解説 の行（アプリだけが読む）
+  function renameProgramDialog(p, kind, fmlaTab) {
+    const D = window.FxDialog;
+    if (!D) return;
+    const h = D.h;
+    const inp = h('input', { class: 'sl-name', type: 'text', value: p.name, maxlength: 12, autocomplete: 'off', 'aria-label': '新しいプログラム名' });
+    D.open({
+      title: '名前の変更（Rename）', width: 420,
+      body: h('div', {}, [h('p', { class: 'dlg-msg', text: '12文字以内で新しい名前を入力してください。' }), inp]),
+      buttons: [{ label: 'やめる' }, { label: '変更', kind: 'primary', onClick: () => {
+        const nm = inp.value.trim().toUpperCase();
+        if (!nm) { toast('名前を入れてください'); inp.focus(); return false; }
+        if (nm.length > 12) { toast('12文字以内にしてください'); inp.focus(); return false; }
+        if (nm !== p.name && S.programs.some(x => x.name === nm)) { toast('同じ名前がすでにあります'); inp.focus(); return false; }
+        const oldName = p.name;
+        p.name = nm;
+        S.favProgs = (S.favProgs || []).map(x => x === oldName ? nm : x);
+        save(); toast('名前を「' + nm + '」に変更しました');
+        openProgList(kind, nm, fmlaTab);
+      } }]
+    });
+    setTimeout(() => { inp.focus(); inp.select(); }, 40);
+  }
+  function openProgList(kind, selName, fmlaTab = false) {
+    const all = sortedPrograms();
+    const canSwitchFmla = ['RUN', 'EDIT', 'DELETE'].includes(kind);
+    const list = canSwitchFmla
+      ? all.filter(p => fmlaTab ? p.mode === 'Formula' : p.mode !== 'Formula')
+      : all;
+    const titleBase = fmlaTab
+      ? { RUN: 'Fmla List 実行', EDIT: 'Fmla Edit 編集', DELETE: 'Fmla Delete 削除' }[kind]
+      : { RUN: 'Prog List 実行', EDIT: 'Prog Edit 編集', DELETE: 'Prog Delete 削除', EXPORT: 'Export 書出', CCL: 'CCL 電卓用（.ccl）' }[kind];
+    const makeItem = (p, isFav) => ({
+      label: (isFav ? '★ ' : '') + p.name + (p.mode === 'Formula' ? ' ·FM' : ''), key: p.name, prog: p, isFav: !!isFav,
       ...(md => ({ title: md.title, desc: md.summary || p.title || '', help: (md.summary || md.help || md.usage.length || Object.keys(md.vars).length) ? B.helpText(p.name, p.source) : '' }))(B.meta(p.source)),
       act: () => {
         if (kind === 'RUN') { if (p.mode === 'Formula') startFmla(userFormula(p)); else startRun(p, 'list'); }
         else if (kind === 'EDIT') { if (bigScreen()) openPcEditor('p=' + encodeURIComponent(p.name)); else openEditor(p); }
-        else if (kind === 'DELETE') askConfirm('「' + p.name + '」を削除しますか', () => { S.programs = S.programs.filter(x => x !== p); save(); toast('削除しました'); openProgList('DELETE'); }, () => openProgList('DELETE'));
+        else if (kind === 'DELETE') askConfirm('「' + p.name + '」を削除しますか', () => { S.programs = S.programs.filter(x => x !== p); S.favProgs = (S.favProgs || []).filter(n => n !== p.name); save(); toast('削除しました'); openProgList('DELETE', null, fmlaTab); }, () => openProgList('DELETE', p.name, fmlaTab));
         else if (kind === 'EXPORT') { exportProgram(p); }
         else if (kind === 'CCL') { exportCcl(p); }
       }
-    }));
-    // 実行の一覧は、アプリ版プログラム（このアプリだけ）と電卓実機併用プログラムを分けて並べる
-    if (kind === 'RUN') {
-      if (items.length) Object.assign(items[0], { head: '電卓実機併用プログラム', headNote: 'fx-5800P の実機でも動く（CCL で実機へ送れる）', headClass: 'mg-calc' });
+    });
+    const favNames = (S.favProgs || []).filter(n => list.some(p => p.name === n));
+    const favItems = favNames.map(n => makeItem(list.find(p => p.name === n), true));
+    const regularItems = list.map(p => makeItem(p, false));
+    if (favItems.length && regularItems.length) regularItems[0].sep = true;
+    const items = favItems.concat(regularItems);
+    // 実行の一覧（Prog 側）は、アプリ版プログラムと電卓実機併用プログラムを分けて並べる
+    if (kind === 'RUN' && !fmlaTab) {
+      if (items.length) Object.assign(items[0], { head: '電卓実機併用プログラム', headNote: 'fx-5800P の実機でも動く（FUNCTION でお気に入り／名前変更）', headClass: 'mg-calc' });
       items.unshift(...APP_PROGRAMS.map((a, i) => ({ label: a.label + '（アプリ版）', key: a.key, title: a.title, desc: a.desc,
         ...(i === 0 ? { head: 'アプリ版プログラム', headNote: 'このアプリだけで動く。実機・電卓の変数・ほかのプログラムとは別', headClass: 'mg-app' } : {}),
-        act: () => a.open(() => openProgList('RUN', a.key)) })));
+        act: () => a.open(() => openProgList('RUN', a.key, false)) })));
     }
     if (kind === 'EXPORT' && list.length) items.unshift({ label: '全部まとめて(txt)', act: () => { for (const p of list) exportProgram(p); } });
-    if (kind === 'DELETE' && list.length) items.push({ label: 'All Files 全削除', act: () => askConfirm('全プログラム ' + list.length + ' 本を削除しますか', () => { S.programs = []; save(); toast('全部削除しました'); openProgMenu(); }, () => openProgList('DELETE')) });
-    openMenu(title, items, { numbered: false, back: openProgMenu });
+    if (kind === 'DELETE' && all.length) items.push({ label: 'All Files 全削除', act: () => askConfirm('全プログラム ' + all.length + ' 本を削除しますか', () => { S.programs = []; S.favProgs = []; save(); toast('全部削除しました'); openProgMenu(); }, () => openProgList('DELETE', null, fmlaTab)) });
+    const tabs = canSwitchFmla ? [
+      { label: 'Prog', on: !fmlaTab, act: () => openProgList(kind, null, false) },
+      { label: 'Fmla', on: fmlaTab, act: () => openProgList(kind, null, true) }
+    ] : null;
+    const onFunc = () => {
+      const it = menu.items[menu.sel];
+      if (!it || !it.prog) { toast('プログラムを選んでから FUNCTION を押してください'); return; }
+      const p = it.prog, isFav = (S.favProgs || []).includes(p.name);
+      openMenu(p.name + ' の操作', [
+        { label: isFav ? 'Favorite-Off お気に入り解除' : 'Favorite-Add お気に入り登録', act: () => {
+          if (isFav) S.favProgs = (S.favProgs || []).filter(n => n !== p.name);
+          else S.favProgs = (S.favProgs || []).concat(p.name);
+          save(); toast(isFav ? 'お気に入りを解除しました' : 'お気に入りに登録しました');
+          openProgList(kind, p.name, fmlaTab);
+        } },
+        { label: 'Rename 名前の変更', act: () => { openProgList(kind, p.name, fmlaTab); renameProgramDialog(p, kind, fmlaTab); } }
+      ], { back: () => openProgList(kind, p.name, fmlaTab) });
+    };
+    const onKey = canSwitchFmla ? (k => {
+      if (k.id === 'LEFT' || k.id === 'RIGHT') { openProgList(kind, null, !fmlaTab); return true; }
+      return false;
+    }) : null;
+    openMenu(titleBase, items, { numbered: false, back: openProgMenu, tabs, onKey, onFunc, alphaSearch: true });
     if (selName) { const i = items.findIndex(it => it.key === selName); if (i >= 0) menu.sel = i; }
     lastListKind = kind;
   }
@@ -1301,7 +1723,7 @@
         onAngle: a => { S.angle = a; }, onDisp: d => { S.disp = d; }
       });
     } catch (e) { showError(e, from === 'comp' ? 'comp' : 'runlist'); return; }
-    run = { gen, prog: p, from, grid: newGrid(), results: [], wait: null, done: false, stopped: false, inToks: [], inCur: 0,
+    run = { gen, prog: p, from, grid: newGrid(), results: [], wait: null, done: false, stopped: false, broke: false, lastLine: 1, lastProg: p.name, inToks: [], inCur: 0,
       preset: opt && Array.isArray(opt.preset) ? opt.preset : null, auto: !!(opt && opt.auto), presetName: (opt && opt.name) || '',
       presetText: '', seen: {}, record: isSentei(p) ? [] : null };
     if (!p.name.startsWith('(')) S.lastProg = p.name;   // 変数のタブで、このプログラムの変数の名前を出す
@@ -1324,6 +1746,8 @@
           return;
         }
         const ev = st.value;
+        if (ev.line) token.lastLine = ev.line;
+        if (ev.prog) token.lastProg = ev.prog;
         if (ev.type === 'tick') { render(); setTimeout(() => pump(), 0); return; }
         if (ev.type === 'input') {
           // 呼び出した線形：「入れる」なら聞かずにそのまま入れる。合う値がない所からは 1 つずつ聞く
@@ -1566,13 +1990,19 @@
   function runKey(k) {
     const id = k.id;
     if (run.done) {
+      if (id === 'EXIT' && run.broke && run.from !== 'comp') {
+        const tp = S.programs.find(x => x.name === run.lastProg) || run.prog;
+        const ln = run.lastLine || 1;
+        run = null;
+        if (tp && !tp.name.startsWith('(')) { openEditor(tp, ln); return; }
+      }
       if (id === 'EXE') {
         if (run.from === 'comp') { mode = 'comp'; comp.shown = { value: S.vars.Ans, how: 'norm', label: comp.toks.join('') }; return; } return startRun(run.prog, run.from);
       }
       if (id === 'EXIT' || id === 'AC') { if (run.from === 'comp') { mode = 'comp'; comp.shown = { value: S.vars.Ans, how: 'norm', label: comp.toks.join('') }; } else openProgList('RUN', run.prog.name); run = null; return; }
       return;
     }
-    if (id === 'AC') { run.stopped = true; run.done = true; run.wait = null; io.print('Break', false); save(); return; }
+    if (id === 'AC') { run.stopped = true; run.done = true; run.broke = true; run.wait = null; io.print('Break', false); if (run.from !== 'comp') io.print('[EXIT]:編集  [AC]:一覧', false); save(); return; }
     const w = run.wait;
     if (!w) { lastKeyCode = k.code || 0; return; } // 実行中：Getkey 用に記録するだけ
     if (w.type === 'pause') { if (id === 'EXE') { run.wait = null; pump(); } return; }
@@ -1631,7 +2061,7 @@
   function press(id) {
     const k = KEYS[id];
     if (!k) return;
-    if (navigator.vibrate) { try { navigator.vibrate(8); } catch { /* 無視 */ } }
+    triggerKeyFeedback(id);
     // 実行中（入力待ち・一時停止以外）は Getkey 用にコードを覚えるだけ
     if (mode === 'run' && run && !run.done && !run.wait && id !== 'AC') { lastKeyCode = k.code || 0; return; }
     if (id === 'SHIFT') { if (shift && false) { /* noop */ } shift = !shift; render(); return; }
@@ -1725,6 +2155,7 @@
     }
     if (id === 'MODE') { flick = false; if (mode === 'edit') closeEditorSilently(); if (mode === 'run' && run) { run.stopped = true; } return wasShift ? openSetup() : openMode(); }
     if (id === 'FUNC') {
+      if (mode === 'menu' && menu && menu.onFunc) { menu.onFunc(); return; }
       if (['comp', 'edit', 'calc', 'solve'].includes(mode) || (mode === 'fmla' && fm.phase === 'input') || (mode === 'run' && run && run.wait && run.wait.type === 'input')) return openFunction();
       return;
     }
@@ -2058,6 +2489,7 @@
     if (mode === 'menu') {
       if (t === 'back') { menuKey({ id: 'EXIT' }); }
       else if (t === 'desc') { S.showDesc = S.showDesc === false; save(); }
+      else if (t.startsWith('tab') && menu.tabs) { const tb = menu.tabs[Number(t.slice(3))]; if (tb) tb.act(); }
       else if (t[0] === 'h') { const it = menu.items[Number(t.slice(1))]; if (it && it.help) { menu.sel = Number(t.slice(1)); openHelpView(it.title || it.label, it.help); } }
       else { const i = Number(t); if (menu.items[i]) { menu.sel = i; menu.items[i].act(); } }
     }

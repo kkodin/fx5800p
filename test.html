@@ -27,6 +27,9 @@
 <script src="basic.js"></script>
 <script src="senkei.js"></script>
 <script src="pickxy.js"></script>
+<script src="formulas.js"></script>
+<script src="modes.js"></script>
+<script src="mathx.js"></script>
 </head>
 <body>
 <h1>試験（angle.js・geo.js・points.js）</h1>
@@ -460,6 +463,64 @@
     return dp.every(q => { const x = 150 + (q.u - f.cu) * f.s, y = 100 - (q.v - f.cv) * f.s; return x >= 0 && x <= 300 && y >= 0 && y <= 200; });
   });
   test('縮尺の目盛り：きりのよい長さ', '20', () => String(PL.niceBar(4)));
+
+  // ---- v1.4.24 実機仕様拡張（乗算省略優先順位・科学定数・ENG・角度記号・分数・微積分・複素数・行列・拡張モード・自然表示・公式128種） ----
+  {
+  const EN = FxEngine, MX = FxMathX, MD = FxModes;
+  const ectx = (angle = 'Deg', vars = {}) => ({ vars: Object.assign({ A: 4, X: 0, Ans: 0, __z: [], __dim: 0 }, vars), angle, disp: { mode: 'Norm', n: 1 } });
+  test('実機優先順位：1÷2A（A=4）は (1÷2)×4 = 2', 2, () => EN.evaluate('1÷2A', ectx()).value, g => near(g, 2, 1e-12));
+  test('実機優先順位：-2² = -4、(-2)² = 4', '-4|4', () => EN.evaluate('-2²', ectx()).value + '|' + EN.evaluate('(-2)²', ectx()).value);
+  test('科学定数 40 種収録', 40, () => EN.CONST_LIST.length);
+  test('科学定数：1÷√(ε₀×μ₀) ≈ c₀', 299792458, () => EN.evaluate('1÷√(ε₀×μ₀)', ectx()).value, g => near(g, 299792458, 1));
+  test('ENG記号：2.5k + 500m', 2500.5, () => EN.evaluate('2.5k+500m', ectx()).value, g => near(g, 2500.5, 1e-9));
+  test('ENG記号：formatENG（2500 → 2.5k）', '2.5k', () => EN.formatENG(2500, 0, true));
+  test('角度単位記号混在（Deg で (π÷2)ʳ と 100ᵍ）', '1|1', () => Math.round(EN.evaluate('sin((π÷2)ʳ)', ectx('Deg')).value) + '|' + Math.round(EN.evaluate('sin(100ᵍ)', ectx('Deg')).value));
+  test('分数表示：仮分数 d/c と帯分数 ab/c', '3⌟2|1⌟1⌟2', () => EN.toFraction(1.5, 'dc') + '|' + EN.toFraction(1.5, 'abc'));
+  test('内蔵公式 128 種収録', 128, () => FxFormulas.length);
+  test('数値積分：∫(X²,0,3) = 9', 9, () => EN.evaluate('∫(X²,0,3)', ectx()).value, g => near(g, 9, 1e-6));
+  test('数値積分：∫(sin(X),0,π) = 2（Rad）', 2, () => EN.evaluate('∫(sin(X),0,π)', ectx('Rad')).value, g => near(g, 2, 1e-6));
+  test('1次微分：d/dx(X³,2) = 12', 12, () => EN.evaluate('d/dx(X³,2)', ectx()).value, g => near(g, 12, 1e-5));
+  test('2次微分：d²/dx²(X³,2) = 12', 12, () => EN.evaluate('d²/dx²(X³,2)', ectx()).value, g => near(g, 12, 1e-4));
+  test('総和：Σ(X,1,10) = 55', 55, () => EN.evaluate('Σ(X,1,10)', ectx()).value);
+  test('自然表示 toSymbolic：0.5→1/2・sin45→√2/2・π/6→π/6', '1/2|√2/2|π/6', () => [EN.toSymbolic(0.5, 'dc')?.text, EN.toSymbolic(Math.SQRT2 / 2, 'dc')?.text, EN.toSymbolic(Math.PI / 6, 'dc')?.text].join('|'));
+  test('自作公式専用変数：a×x1²+θ の抽出と評価', 'a,x1,θ|23', () => {
+    const vs = EN.formulaVariablesIn('a×x1²+θ');
+    const r = EN.evaluate('a×x1²+θ', Object.assign(ectx(), { formulaVars: { a: 2, x1: 3, θ: 5 } })).value;
+    return vs.join(',') + '|' + r;
+  });
+  test('複素数：(2+3i)×(1-4i) = 14-5i', '14-5i', () => MX.evalComplex('(2+3i)×(1-4i)', Object.assign(ectx(), { cplxMode: 'rect' })).text);
+  test('複素数：極形式 2∠60 → 1+1.732050808i', '1|1.73205', () => { const z = MX.evalComplex('2∠60', ectx('Deg')).complex; return z.re.toFixed(0) + '|' + z.im.toFixed(5); });
+  test('複素数：Abs(3+4i)=5、Arg(1+i)=45、Conjg(2+3i)=2-3i', '5|45|2-3i', () => [
+    MX.evalComplex('Abs(3+4i)', ectx()).text,
+    MX.evalComplex('Arg(1+i)', ectx('Deg')).text,
+    MX.evalComplex('Conjg(2+3i)', ectx()).text
+  ].join('|'));
+  test('行列：Det・Inv・積 A×A⁻¹=I', '-2|1,0,0,1', () => {
+    const a = [[1, 2], [3, 4]];
+    const d = MX.matDet(a);
+    const id = MX.matMul(a, MX.matInv(a)).flat().map(x => Math.round(x));
+    return d + '|' + id.join(',');
+  });
+  test('BASE-N：HEX FF + 1 = 256 (100h)、1010 and 1100 = 1000', '256|100|1000', () => {
+    const r1 = MD.baseEval('FF+1', 16, true);
+    const r2 = MD.baseEval('1010 and 1100', 2, true);
+    return r1.dec + '|' + r1.hex + '|' + r2.bin;
+  });
+  test('EQN：2元連立（2X+Y=5, X-Y=1 → X=2,Y=1）', '2,1', () => MD.solveEqn('sim2', [2, 1, 5, 1, -1, 1]).map(x => x.text).join(','));
+  test('EQN：2次方程式（X²+1=0 → i,-i）', 'i,-i', () => MD.solveEqn('quad', [1, 0, 1]).map(x => x.text).join(','));
+  test('EQN：3次方程式（(X-1)(X-2)(X-3)=0）', '1,2,3', () => MD.solveEqn('cubic', [1, -6, 11, -6]).map(x => Math.round(x.re)).sort((a, b) => a - b).join(','));
+  test('TABLE：X² (1〜3, step 1)', '1,4,9', () => MD.buildTable('X²', 1, 3, 1, ectx()).map(r => r.y).join(','));
+  test('TABLE：200行超は Range ERROR', 'エラー', () => MD.buildTable('X', 1, 201, 1, ectx()), () => false);
+  test('RECUR：フィボナッチ数列（1〜6項）', '1,1,2,3,5,8', () => MD.buildRecur('a2', 'A+B', 1, 6, 1, 1, ectx()).map(r => r.a).join(','));
+  test('SD：平均・母標準偏差・P(0)=0.5', '3|1.4142|0.5000', () => {
+    const r = MD.calcSD([{ x: 1 }, { x: 2 }, { x: 3 }, { x: 4 }, { x: 5 }]);
+    return r.mean + '|' + r.sigma.toFixed(4) + '|' + r.normalProb(0).P.toFixed(4);
+  });
+  test('REG：直線回帰 y=2x+1（A=1, B=2, r=1）', '1.00|2.00|1.00|11.00', () => {
+    const r = MD.calcREG([{ x: 1, y: 3 }, { x: 2, y: 5 }, { x: 3, y: 7 }], 'lin');
+    return r.A.toFixed(2) + '|' + r.B.toFixed(2) + '|' + r.r.toFixed(2) + '|' + r.predictY(5).toFixed(2);
+  });
+  }
 
   // ---- 表示 ----
   const ng = rows.filter(r => !r.ok).length;
