@@ -1,4 +1,6 @@
-// 測量座標グラフ（液晶内リアルタイム表示・拡大表示。X＝北↑、Y＝東→、実縮尺 1:1）
+// 測量座標グラフ＆永続座標表（液晶内リアルタイム表示・拡大別窓・名前編集・TSVコピー・CSV出力）
+//   座標系：X＝北↑、Y＝東→、実縮尺 1:1
+//   実機の A〜Z メモリとは独立して 1, 2, 3, ... と座標を残し、グラフはこの表を参照する
 (function (root) {
   'use strict';
 
@@ -6,6 +8,13 @@
     'HOUSYA', 'GYAKU', 'SOKUSET', 'TRV', 'KOUSAT', 'SUISEN', 'MENSEK',
     'KAIHOU', 'NINI', 'KANSOKU', 'TYOKUSEN', 'KYOKUSEN'
   ]);
+  const ROLE_JA = {
+    station: '器械点',
+    known: '基準点',
+    target: '求点',
+    accent: '交点/足',
+    vertex: '頂点'
+  };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = v => Number.isFinite(Number(v)) ? Number(v) : null;
   const f3 = v => Number.isFinite(v) ? Number(v).toFixed(3) : '';
@@ -31,48 +40,178 @@
     return v.toFixed(dec);
   }
 
-  // 実行中プログラムの座標・測線を自動記録するトラッカー
-  function createTracker(progName) {
-    const mainProg = String(progName || '').toUpperCase();
-    const state = {
-      prog: mainProg,
-      points: [],     // { id, label, x, y, role: 'station'|'known'|'target'|'accent'|'vertex' }
-      lines: [],      // { from, to, style: 'solid'|'dash'|'base'|'poly', label }
-      polygons: [],   // [ [{x,y}, ...], ... ]
+  // ---- 永続座標ストア（A〜Z とは別に 1, 2, 3, ... と残す） ----
+  function createStore(initial) {
+    const data = {
+      nextNo: 1,
+      prog: '',
+      points: [],     // { id, label, x, y, role, prog }
+      lines: [],      // { from, to, style, label }
+      polygonIds: [], // [ [ptId, ptId, ...], ... ]
       note: '',
-      latest: null,   // { label, x, y }
-      _seq: 0,
-      _stId: null,
-      _bsId: null,
-      _in: {},
-      _oxVar: null,
-      _oyVar: null,
-      _bxVar: null,
-      _byVar: null,
-      _trvChain: [],
-      _polyPts: [],
-      _tmpX: null,
-      _suisenPx: null,
-      _suisenPy: null,
-      _lastLabel: ''
+      latest: null
     };
+    if (initial && typeof initial === 'object') {
+      if (Number.isFinite(Number(initial.nextNo)) && Number(initial.nextNo) >= 1) data.nextNo = Math.floor(Number(initial.nextNo));
+      if (typeof initial.prog === 'string') data.prog = initial.prog;
+      if (Array.isArray(initial.points)) {
+        data.points = initial.points
+          .filter(p => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+          .map((p, i) => ({
+            id: String(p.id || ('pt' + (i + 1))),
+            label: String(p.label != null && p.label !== '' ? p.label : (i + 1)),
+            x: Number(p.x),
+            y: Number(p.y),
+            role: p.role || 'target',
+            prog: p.prog || ''
+          }));
+        if (data.nextNo <= data.points.length) data.nextNo = data.points.length + 1;
+      }
+      if (Array.isArray(initial.lines)) {
+        const ids = new Set(data.points.map(p => p.id));
+        data.lines = initial.lines.filter(l => l && ids.has(l.from) && ids.has(l.to)).map(l => ({
+          from: l.from, to: l.to, style: l.style || 'solid', label: l.label || ''
+        }));
+      }
+      if (Array.isArray(initial.polygonIds)) {
+        const ids = new Set(data.points.map(p => p.id));
+        data.polygonIds = initial.polygonIds
+          .map(arr => Array.isArray(arr) ? arr.filter(id => ids.has(id)) : [])
+          .filter(arr => arr.length >= 3);
+      }
+      if (typeof initial.note === 'string') data.note = initial.note;
+      if (data.points.length) {
+        const last = data.points[data.points.length - 1];
+        data.latest = { id: last.id, label: last.label, x: last.x, y: last.y };
+      }
+    }
 
-    const byId = id => state.points.find(p => p.id === id);
-    const distPts = (a, b) => (a && b) ? Math.hypot(b.x - a.x, b.y - a.y) : null;
-    function upsert(id, label, x, y, role) {
+    const byId = id => data.points.find(p => p.id === id);
+    const findNear = (x, y) => data.points.find(p => Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6);
+
+    function addPoint(x, y, role, opt) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-      let p = byId(id);
-      if (p) { p.label = label; p.x = x; p.y = y; p.role = role || p.role; }
-      else { p = { id, label, x, y, role: role || 'target' }; state.points.push(p); }
-      state.latest = { label, x, y };
+      opt = opt || {};
+      const reuse = !opt.forceNew ? findNear(x, y) : null;
+      if (reuse) {
+        if (role === 'station' || role === 'accent') reuse.role = role;
+        data.latest = { id: reuse.id, label: reuse.label, x: reuse.x, y: reuse.y };
+        return reuse;
+      }
+      const no = data.nextNo++;
+      const id = 'pt' + no;
+      const p = { id, label: String(no), x, y, role: role || 'target', prog: opt.prog || data.prog || '' };
+      data.points.push(p);
+      data.latest = { id: p.id, label: p.label, x: p.x, y: p.y };
       return p;
     }
+
     function addLine(from, to, style, label) {
       if (!from || !to || from === to) return;
-      const ex = state.lines.find(l => l.from === from && l.to === to && l.style === style);
+      const ex = data.lines.find(l => l.from === from && l.to === to && l.style === style);
       if (ex) { if (label) ex.label = label; return; }
-      state.lines.push({ from, to, style: style || 'solid', label: label || '' });
+      data.lines.push({ from, to, style: style || 'solid', label: label || '' });
     }
+
+    function setPolygon(pointIds, replaceLast) {
+      if (!Array.isArray(pointIds) || pointIds.length < 3) return;
+      if (replaceLast && data.polygonIds.length) data.polygonIds[data.polygonIds.length - 1] = pointIds.slice();
+      else data.polygonIds.push(pointIds.slice());
+    }
+
+    function renamePoint(id, newLabel) {
+      const p = byId(id);
+      if (!p) return false;
+      const trimmed = String(newLabel == null ? '' : newLabel).trim();
+      if (!trimmed) return false;
+      p.label = trimmed;
+      if (data.latest && data.latest.id === id) data.latest.label = trimmed;
+      return true;
+    }
+
+    function removePoint(id) {
+      const idx = data.points.findIndex(p => p.id === id);
+      if (idx < 0) return false;
+      data.points.splice(idx, 1);
+      data.lines = data.lines.filter(l => l.from !== id && l.to !== id);
+      data.polygonIds = data.polygonIds
+        .map(arr => arr.filter(pid => pid !== id))
+        .filter(arr => arr.length >= 3);
+      if (data.latest && data.latest.id === id) {
+        const last = data.points[data.points.length - 1];
+        data.latest = last ? { id: last.id, label: last.label, x: last.x, y: last.y } : null;
+      }
+      return true;
+    }
+
+    function clear() {
+      data.nextNo = 1;
+      data.points = [];
+      data.lines = [];
+      data.polygonIds = [];
+      data.note = '';
+      data.latest = null;
+    }
+
+    function setMeta(prog, note) {
+      if (prog !== undefined) data.prog = prog;
+      if (note !== undefined) data.note = note;
+    }
+
+    function snapshot() {
+      const map = new Map(data.points.map(p => [p.id, p]));
+      const polygons = data.polygonIds
+        .map(ids => ids.map(id => map.get(id)).filter(Boolean).map(p => ({ x: p.x, y: p.y })))
+        .filter(pg => pg.length >= 3);
+      return {
+        prog: data.prog,
+        nextNo: data.nextNo,
+        points: data.points.map(p => ({ ...p })),
+        lines: data.lines.map(l => ({ ...l })),
+        polygonIds: data.polygonIds.map(arr => arr.slice()),
+        polygons,
+        note: data.note,
+        latest: data.latest ? { ...data.latest } : null
+      };
+    }
+
+    function exportData() {
+      return {
+        nextNo: data.nextNo,
+        prog: data.prog,
+        points: data.points.map(p => ({ ...p })),
+        lines: data.lines.map(l => ({ ...l })),
+        polygonIds: data.polygonIds.map(arr => arr.slice()),
+        note: data.note
+      };
+    }
+
+    return { byId, addPoint, addLine, setPolygon, renamePoint, removePoint, clear, setMeta, snapshot, exportData };
+  }
+
+  // 実行中プログラムの座標・測線を自動記録するトラッカー（永続 store へ 1, 2, 3, ... と蓄積）
+  function createTracker(progName, sharedStore) {
+    const mainProg = String(progName || '').toUpperCase();
+    const store = sharedStore || createStore();
+    store.setMeta(mainProg);
+
+    const runSt = {
+      stId: null,
+      bsId: null,
+      p1Id: null,
+      p2Id: null,
+      k1Id: null, k2Id: null, k3Id: null, k4Id: null,
+      b1Id: null, b2Id: null,
+      ipId: null, c0Id: null,
+      suisenPx: null,
+      suisenPtId: null,
+      polyIds: [],
+      polyAdded: false,
+      inVal: {},
+      oxVar: null, oyVar: null, bxVar: null, byVar: null
+    };
+
+    const distPts = (a, b) => (a && b) ? Math.hypot(b.x - a.x, b.y - a.y) : null;
     function lastResultLabel(results) {
       if (!Array.isArray(results) || !results.length) return '';
       for (let i = results.length - 1; i >= 0; i--) {
@@ -82,8 +221,8 @@
       return '';
     }
     function currentStation(vars) {
-      const ox = state._oxVar ? num(vars[state._oxVar]) : (num(state._in.OX) !== null ? num(state._in.OX) : num(vars.U));
-      const oy = state._oyVar ? num(vars[state._oyVar]) : (num(state._in.OY) !== null ? num(state._in.OY) : num(vars.V));
+      const ox = runSt.oxVar ? num(vars[runSt.oxVar]) : (num(runSt.inVal.OX) !== null ? num(runSt.inVal.OX) : num(vars.U));
+      const oy = runSt.oyVar ? num(vars[runSt.oyVar]) : (num(runSt.inVal.OY) !== null ? num(runSt.inVal.OY) : num(vars.V));
       return { ox, oy };
     }
 
@@ -91,138 +230,138 @@
       const pName = String((ev && ev.prog) || mainProg).toUpperCase();
       const lbl = normLbl(ev && ev.label);
       const tgt = ev && ev.target;
-      state._lastLabel = lbl;
       const v = num(val);
 
-      // どのプログラムでも OX/OY・BX/BY は実際に入力された値と代入先変数をそのまま使う（U,V 版と C,D 版の両対応）
-      if (lbl === 'OX') { state._in.OX = v; if (tgt) state._oxVar = tgt; return; }
+      // OX/OY・BX/BY はどの変数構成（U,V 版・C,D 版）でも入力値と変数名をそのまま記録
+      if (lbl === 'OX') { runSt.inVal.OX = v; if (tgt) runSt.oxVar = tgt; return; }
       if (lbl === 'OY') {
-        state._in.OY = v; if (tgt) state._oyVar = tgt;
-        const ox = state._in.OX !== undefined ? state._in.OX : (state._oxVar ? num(vars[state._oxVar]) : num(vars.U));
+        runSt.inVal.OY = v; if (tgt) runSt.oyVar = tgt;
+        const ox = runSt.inVal.OX !== undefined ? runSt.inVal.OX : (runSt.oxVar ? num(vars[runSt.oxVar]) : num(vars.U));
         if (ox !== null && v !== null) {
-          const st = upsert('st0', 'O', ox, v, 'station');
-          state._stId = st.id;
-          if (state._bsId) addLine(state._stId, state._bsId, 'dash', 'BS');
-          if ((pName === 'TRV' || pName === 'KAIHOU') && !state._trvChain.length) state._trvChain.push(st.id);
+          const st = store.addPoint(ox, v, 'station', { prog: pName });
+          if (st) {
+            runSt.stId = st.id;
+            if (runSt.bsId) store.addLine(runSt.stId, runSt.bsId, 'dash', 'BS');
+          }
         }
         return;
       }
-      if (lbl === 'BX') { state._in.BX = v; if (tgt) state._bxVar = tgt; return; }
+      if (lbl === 'BX') { runSt.inVal.BX = v; if (tgt) runSt.bxVar = tgt; return; }
       if (lbl === 'BY') {
-        state._in.BY = v; if (tgt) state._byVar = tgt;
-        const bx = state._in.BX !== undefined ? state._in.BX : (state._bxVar ? num(vars[state._bxVar]) : num(vars.A));
+        runSt.inVal.BY = v; if (tgt) runSt.byVar = tgt;
+        const bx = runSt.inVal.BX !== undefined ? runSt.inVal.BX : (runSt.bxVar ? num(vars[runSt.bxVar]) : num(vars.A));
         if (bx !== null && v !== null) {
-          const bs = upsert('bs0', 'BS', bx, v, 'known');
-          state._bsId = bs.id;
-          if (state._stId) addLine(state._stId, state._bsId, 'dash', 'BS');
+          const bs = store.addPoint(bx, v, 'known', { prog: pName });
+          if (bs) {
+            runSt.bsId = bs.id;
+            if (runSt.stId) store.addLine(runSt.stId, runSt.bsId, 'dash', 'BS');
+          }
         }
         return;
       }
 
-      if (pName === 'HOUSYA' || pName === 'SOKUSET' || pName === 'TRV') {
-        if (pName === 'SOKUSET' && lbl === 'PX') {
-          state._in.PX = v;
-        } else if (pName === 'SOKUSET' && (lbl === 'PY' || tgt === 'Y')) {
-          const px = state._in.PX !== undefined ? state._in.PX : num(vars.X);
+      if (pName === 'SOKUSET') {
+        if (lbl === 'PX') runSt.inVal.PX = v;
+        else if (lbl === 'PY' || tgt === 'Y') {
+          const px = runSt.inVal.PX !== undefined ? runSt.inVal.PX : num(vars.X);
           const py = v !== null ? v : num(vars.Y);
           if (px !== null && py !== null) {
-            const id = 'p' + (++state._seq);
-            upsert(id, 'P' + state._seq, px, py, 'target');
-            if (state._stId) addLine(state._stId, id, 'solid', '');
+            const pt = store.addPoint(px, py, 'target', { prog: pName });
+            if (pt && runSt.stId) store.addLine(runSt.stId, pt.id, 'solid', '');
           }
         }
       } else if (pName === 'GYAKU') {
-        if (lbl === 'X1') state._in.X1 = v;
+        if (lbl === 'X1') runSt.inVal.X1 = v;
         else if (lbl === 'Y1') {
-          const x1 = state._in.X1 !== undefined ? state._in.X1 : num(vars.U);
-          upsert('p1', 'P1', x1, v !== null ? v : num(vars.V), 'station');
-        } else if (lbl === 'X2') state._in.X2 = v;
+          const x1 = runSt.inVal.X1 !== undefined ? runSt.inVal.X1 : num(vars.U);
+          const p1 = store.addPoint(x1, v !== null ? v : num(vars.V), 'station', { prog: pName });
+          if (p1) runSt.p1Id = p1.id;
+        } else if (lbl === 'X2') runSt.inVal.X2 = v;
         else if (lbl === 'Y2') {
-          const x1 = state._in.X1 !== undefined ? state._in.X1 : num(vars.U);
-          const y1 = num(vars.V);
-          const x2 = state._in.X2 !== undefined ? state._in.X2 : num(vars.P);
-          const y2 = v !== null ? v : num(vars.Q);
-          if (!byId('p1')) upsert('p1', 'P1', x1, y1, 'station');
-          upsert('p2', 'P2', x2, y2, 'target');
-          addLine('p1', 'p2', 'solid', '');
+          if (!runSt.p1Id) {
+            const p1 = store.addPoint(num(vars.U), num(vars.V), 'station', { prog: pName });
+            if (p1) runSt.p1Id = p1.id;
+          }
+          const x2 = runSt.inVal.X2 !== undefined ? runSt.inVal.X2 : num(vars.P);
+          const p2 = store.addPoint(x2, v !== null ? v : num(vars.Q), 'target', { prog: pName });
+          if (p2) {
+            runSt.p2Id = p2.id;
+            if (runSt.p1Id) store.addLine(runSt.p1Id, p2.id, 'solid', '');
+          }
         }
       } else if (pName === 'KOUSAT') {
-        if (lbl === 'X1') state._in.X1 = v;
-        else if (lbl === 'Y1') upsert('k1', 'P1', state._in.X1 !== undefined ? state._in.X1 : num(vars.E), v !== null ? v : num(vars.F), 'known');
-        else if (lbl === 'X2') state._in.X2 = v;
+        if (lbl === 'X1') runSt.inVal.X1 = v;
+        else if (lbl === 'Y1') { const p = store.addPoint(runSt.inVal.X1 !== undefined ? runSt.inVal.X1 : num(vars.E), v !== null ? v : num(vars.F), 'known', { prog: pName }); if (p) runSt.k1Id = p.id; }
+        else if (lbl === 'X2') runSt.inVal.X2 = v;
         else if (lbl === 'Y2') {
-          upsert('k2', 'P2', state._in.X2 !== undefined ? state._in.X2 : num(vars.G), v !== null ? v : num(vars.H), 'known');
-          addLine('k1', 'k2', 'base', 'L1');
-        } else if (lbl === 'X3') state._in.X3 = v;
-        else if (lbl === 'Y3') upsert('k3', 'P3', state._in.X3 !== undefined ? state._in.X3 : num(vars.P), v !== null ? v : num(vars.Q), 'known');
-        else if (lbl === 'X4') state._in.X4 = v;
+          const p = store.addPoint(runSt.inVal.X2 !== undefined ? runSt.inVal.X2 : num(vars.G), v !== null ? v : num(vars.H), 'known', { prog: pName });
+          if (p) { runSt.k2Id = p.id; if (runSt.k1Id) store.addLine(runSt.k1Id, p.id, 'base', 'L1'); }
+        } else if (lbl === 'X3') runSt.inVal.X3 = v;
+        else if (lbl === 'Y3') { const p = store.addPoint(runSt.inVal.X3 !== undefined ? runSt.inVal.X3 : num(vars.P), v !== null ? v : num(vars.Q), 'known', { prog: pName }); if (p) runSt.k3Id = p.id; }
+        else if (lbl === 'X4') runSt.inVal.X4 = v;
         else if (lbl === 'Y4') {
-          upsert('k4', 'P4', state._in.X4 !== undefined ? state._in.X4 : num(vars.R), v !== null ? v : num(vars.S), 'known');
-          addLine('k3', 'k4', 'base', 'L2');
+          const p = store.addPoint(runSt.inVal.X4 !== undefined ? runSt.inVal.X4 : num(vars.R), v !== null ? v : num(vars.S), 'known', { prog: pName });
+          if (p) { runSt.k4Id = p.id; if (runSt.k3Id) store.addLine(runSt.k3Id, p.id, 'base', 'L2'); }
         }
       } else if (pName === 'SUISEN') {
-        if (lbl === 'X1') state._in.X1 = v;
-        else if (lbl === 'Y1') upsert('b1', 'P1', state._in.X1 !== undefined ? state._in.X1 : num(vars.U), v !== null ? v : num(vars.V), 'station');
-        else if (lbl === 'X2') state._in.X2 = v;
+        if (lbl === 'X1') runSt.inVal.X1 = v;
+        else if (lbl === 'Y1') { const p = store.addPoint(runSt.inVal.X1 !== undefined ? runSt.inVal.X1 : num(vars.U), v !== null ? v : num(vars.V), 'station', { prog: pName }); if (p) runSt.b1Id = p.id; }
+        else if (lbl === 'X2') runSt.inVal.X2 = v;
         else if (lbl === 'Y2') {
-          if (!byId('b1')) upsert('b1', 'P1', num(vars.U), num(vars.V), 'station');
-          upsert('b2', 'P2', state._in.X2 !== undefined ? state._in.X2 : num(vars.P), v !== null ? v : num(vars.Q), 'known');
-          addLine('b1', 'b2', 'base', '基準線');
+          if (!runSt.b1Id) { const b1 = store.addPoint(num(vars.U), num(vars.V), 'station', { prog: pName }); if (b1) runSt.b1Id = b1.id; }
+          const p = store.addPoint(runSt.inVal.X2 !== undefined ? runSt.inVal.X2 : num(vars.P), v !== null ? v : num(vars.Q), 'known', { prog: pName });
+          if (p) { runSt.b2Id = p.id; if (runSt.b1Id) store.addLine(runSt.b1Id, p.id, 'base', '基準線'); }
         } else if (lbl === 'PX') {
-          state._suisenPx = v;
+          runSt.suisenPx = v;
         } else if (lbl === 'PY') {
-          state._suisenPy = v;
-          if (state._suisenPx !== null && v !== null) {
-            const id = 'sp' + (++state._seq);
-            upsert(id, 'P' + state._seq, state._suisenPx, v, 'target');
+          if (runSt.suisenPx !== null && v !== null) {
+            const p = store.addPoint(runSt.suisenPx, v, 'target', { prog: pName });
+            if (p) runSt.suisenPtId = p.id;
           }
         }
       } else if (pName === 'MENSEK') {
         if (lbl === 'TEN-SU') {
-          state.points = []; state.lines = []; state.polygons = []; state._polyPts = []; state._seq = 0; state.note = '';
+          runSt.polyIds = []; runSt.polyAdded = false;
         } else if (lbl === 'X1') {
-          state._in.X1 = v;
+          runSt.inVal.X1 = v;
         } else if (lbl === 'Y1') {
-          const x = state._in.X1 !== undefined ? state._in.X1 : num(vars.E);
+          const x = runSt.inVal.X1 !== undefined ? runSt.inVal.X1 : num(vars.E);
           const y = v !== null ? v : num(vars.F);
-          if (x !== null && y !== null) {
-            state._polyPts = [{ x, y }];
-            upsert('v1', '1', x, y, 'vertex');
-          }
+          const p = store.addPoint(x, y, 'vertex', { prog: pName });
+          if (p) runSt.polyIds = [p.id];
         } else if (lbl === 'PX') {
-          state._in.PX = v;
+          runSt.inVal.PX = v;
         } else if (lbl === 'PY') {
-          const x = state._in.PX !== undefined ? state._in.PX : num(vars.P);
+          const x = runSt.inVal.PX !== undefined ? runSt.inVal.PX : num(vars.P);
           const y = v !== null ? v : num(vars.Q);
-          if (x !== null && y !== null) {
-            const idx = state._polyPts.length + 1;
-            state._polyPts.push({ x, y });
-            const id = 'v' + idx;
-            upsert(id, String(idx), x, y, 'vertex');
-            if (idx >= 2) addLine('v' + (idx - 1), id, 'poly', '');
-            if (state._polyPts.length >= 3) state.polygons = [state._polyPts.slice()];
+          const p = store.addPoint(x, y, 'vertex', { prog: pName });
+          if (p) {
+            const prevId = runSt.polyIds[runSt.polyIds.length - 1];
+            runSt.polyIds.push(p.id);
+            if (prevId) store.addLine(prevId, p.id, 'poly', '');
+            if (runSt.polyIds.length >= 3) {
+              store.setPolygon(runSt.polyIds, runSt.polyAdded);
+              runSt.polyAdded = true;
+            }
           }
         }
       } else if (pName === 'TYOKUSEN') {
-        if (lbl === 'IP-Y') upsert('ip', 'IP', num(vars.T), v !== null ? v : num(vars.S), 'station');
+        if (lbl === 'IP-Y') { const p = store.addPoint(num(vars.T), v !== null ? v : num(vars.S), 'station', { prog: pName }); if (p) runSt.ipId = p.id; }
         else if (lbl === 'Y') {
-          upsert('p1', 'P', num(vars.X), v !== null ? v : num(vars.Y), 'target');
-          if (byId('ip')) addLine('ip', 'p1', 'solid', '');
+          const p = store.addPoint(num(vars.X), v !== null ? v : num(vars.Y), 'target', { prog: pName });
+          if (p && runSt.ipId) store.addLine(runSt.ipId, p.id, 'solid', '');
         }
       } else if (pName === 'KYOKUSEN') {
-        if (lbl === 'TYUUSIN-Y') upsert('c0', '中心', num(vars.V), v !== null ? v : num(vars.W), 'station');
+        if (lbl === 'TYUUSIN-Y') { const p = store.addPoint(num(vars.V), v !== null ? v : num(vars.W), 'station', { prog: pName }); if (p) runSt.c0Id = p.id; }
         else if (lbl === 'FY') {
-          upsert('p1', 'P', num(vars.X), v !== null ? v : num(vars.Y), 'target');
-          if (byId('c0')) addLine('c0', 'p1', 'dash', 'R');
+          const p = store.addPoint(num(vars.X), v !== null ? v : num(vars.Y), 'target', { prog: pName });
+          if (p && runSt.c0Id) store.addLine(runSt.c0Id, p.id, 'dash', 'R');
         }
       } else if (pName === 'NINI') {
-        if (lbl === 'KY') {
-          const id = 'kn' + (++state._seq);
-          upsert(id, 'K' + state._seq, num(vars.P), v !== null ? v : num(vars.Q), 'known');
-        } else if (lbl === 'PY') {
-          const id = 'tp' + (++state._seq);
-          upsert(id, 'P' + state._seq, num(vars.X), v !== null ? v : num(vars.Y), 'target');
-          if (byId('st0')) addLine('st0', id, 'solid', '');
+        if (lbl === 'KY') store.addPoint(num(vars.P), v !== null ? v : num(vars.Q), 'known', { prog: pName });
+        else if (lbl === 'PY') {
+          const p = store.addPoint(num(vars.X), v !== null ? v : num(vars.Y), 'target', { prog: pName });
+          if (p && runSt.stId) store.addLine(runSt.stId, p.id, 'solid', '');
         }
       }
     }
@@ -234,119 +373,116 @@
       if (pName === 'HOUSYA' && lbl === 'Y') {
         const { ox, oy } = currentStation(vars);
         const x = num(vars.X), y = num(vars.Y);
-        if (ox !== null && oy !== null && !byId('st0')) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
+        if (ox !== null && oy !== null && !runSt.stId) {
+          const st = store.addPoint(ox, oy, 'station', { prog: pName });
+          if (st) runSt.stId = st.id;
+        }
         if (x !== null && y !== null) {
-          const id = 'p' + (++state._seq);
-          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
-          const d = distPts(byId(state._stId), pt);
-          if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
+          const pt = store.addPoint(x, y, 'target', { prog: pName });
+          const d = distPts(store.byId(runSt.stId), pt);
+          if (runSt.stId && pt) store.addLine(runSt.stId, pt.id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'GYAKU' && lbl === 'HD') {
-        const p1 = byId('p1') || upsert('p1', 'P1', num(vars.U), num(vars.V), 'station');
-        const p2 = byId('p2') || upsert('p2', 'P2', num(vars.P), num(vars.Q), 'target');
-        const d = distPts(p1, p2);
-        addLine('p1', 'p2', 'solid', d !== null ? f1(d) + 'm' : '');
-        if (d !== null) state.note = 'HD ' + f3(d) + 'm';
+        const p1 = (runSt.p1Id && store.byId(runSt.p1Id)) || store.addPoint(num(vars.U), num(vars.V), 'station', { prog: pName });
+        const p2 = (runSt.p2Id && store.byId(runSt.p2Id)) || store.addPoint(num(vars.P), num(vars.Q), 'target', { prog: pName });
+        if (p1 && p2) {
+          runSt.p1Id = p1.id; runSt.p2Id = p2.id;
+          const d = distPts(p1, p2);
+          store.addLine(p1.id, p2.id, 'solid', d !== null ? f1(d) + 'm' : '');
+          if (d !== null) store.setMeta(undefined, 'HD ' + f3(d) + 'm');
+        }
       } else if (pName === 'HADI' && lbl === 'HD') {
         const { ox, oy } = currentStation(vars);
         const x = num(vars.X), y = num(vars.Y);
-        if (ox !== null && oy !== null) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
+        if (ox !== null && oy !== null) {
+          const st = store.addPoint(ox, oy, 'station', { prog: pName });
+          if (st) runSt.stId = st.id;
+        }
         if (x !== null && y !== null) {
-          const existing = state.points.find(p => Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6);
-          const id = existing ? existing.id : ('p' + (++state._seq));
-          const pt = existing || upsert(id, 'P' + state._seq, x, y, 'target');
-          const d = distPts(byId(state._stId), pt);
-          if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
+          const pt = store.addPoint(x, y, 'target', { prog: pName });
+          const d = distPts(store.byId(runSt.stId), pt);
+          if (runSt.stId && pt) store.addLine(runSt.stId, pt.id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if ((pName === 'TRV' || pName === 'KAIHOU') && lbl === 'FY') {
         const { ox, oy } = currentStation(vars);
         const x = num(vars.X), y = num(vars.Y);
-        // 現在の器械点が直前の求点と同じならその点から線をつなぐ（開放トラバース連動）
-        let fromId = state._stId;
         if (ox !== null && oy !== null) {
-          const match = state.points.find(p => Math.abs(p.x - ox) < 1e-6 && Math.abs(p.y - oy) < 1e-6);
-          if (match) { match.role = 'station'; fromId = match.id; state._stId = match.id; }
-          else { const st = upsert('st' + state._seq, 'O', ox, oy, 'station'); fromId = st.id; state._stId = st.id; }
+          const st = store.addPoint(ox, oy, 'station', { prog: pName });
+          if (st) runSt.stId = st.id;
         }
         if (x !== null && y !== null) {
-          const id = 'p' + (++state._seq);
-          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
-          const d = distPts(byId(fromId), pt);
-          if (fromId) addLine(fromId, id, 'solid', d !== null ? f1(d) + 'm' : '');
+          const pt = store.addPoint(x, y, 'target', { prog: pName });
+          const d = distPts(store.byId(runSt.stId), pt);
+          if (runSt.stId && pt) store.addLine(runSt.stId, pt.id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'KOUSAT' && lbl === 'KY') {
         const kx = num(vars.X), ky = num(vars.Y);
         if (kx !== null && ky !== null) {
-          upsert('kx', '交点K', kx, ky, 'accent');
-          if (byId('k1')) addLine('k1', 'kx', 'dash', '');
-          if (byId('k2')) addLine('k2', 'kx', 'dash', '');
-          if (byId('k3')) addLine('k3', 'kx', 'dash', '');
-          if (byId('k4')) addLine('k4', 'kx', 'dash', '');
-          state.note = '交点 X=' + f3(kx) + ' Y=' + f3(ky);
+          const kp = store.addPoint(kx, ky, 'accent', { prog: pName });
+          if (kp) {
+            if (runSt.k1Id) store.addLine(runSt.k1Id, kp.id, 'dash', '');
+            if (runSt.k2Id) store.addLine(runSt.k2Id, kp.id, 'dash', '');
+            if (runSt.k3Id) store.addLine(runSt.k3Id, kp.id, 'dash', '');
+            if (runSt.k4Id) store.addLine(runSt.k4Id, kp.id, 'dash', '');
+            store.setMeta(undefined, '交点 X=' + f3(kx) + ' Y=' + f3(ky));
+          }
         }
       } else if (pName === 'SUISEN' && lbl === 'AY') {
         const ax = num(vars.X), ay = num(vars.Y), n = num(vars.N);
         if (ax !== null && ay !== null) {
-          const fid = 'ft' + state._seq;
-          upsert(fid, '足' + state._seq, ax, ay, 'accent');
-          const pid = 'sp' + state._seq;
-          const sideLbl = n !== null ? (n < 0 ? '左' : '右') + f1(Math.abs(n)) + 'm' : '';
-          if (byId(pid)) addLine(fid, pid, 'dash', sideLbl);
-          if (byId('b1')) addLine('b1', fid, 'base', '');
+          const fp = store.addPoint(ax, ay, 'accent', { prog: pName });
+          if (fp) {
+            const sideLbl = n !== null ? (n < 0 ? '左' : '右') + f1(Math.abs(n)) + 'm' : '';
+            if (runSt.suisenPtId) store.addLine(fp.id, runSt.suisenPtId, 'dash', sideLbl);
+            if (runSt.b1Id) store.addLine(runSt.b1Id, fp.id, 'base', '');
+          }
         }
       } else if (pName === 'SUISEN' && lbl === 'Y') {
         const ex = num(vars.E), ey = num(vars.F), hx = num(vars.X), hy = num(vars.Y), n = num(vars.N);
         if (hx !== null && hy !== null) {
-          const nSeq = ++state._seq;
-          const bid = 'hb' + nSeq, hid = 'hk' + nSeq;
-          if (ex !== null && ey !== null) upsert(bid, '基' + nSeq, ex, ey, 'accent');
-          upsert(hid, '幅' + nSeq, hx, hy, 'target');
+          const bp = (ex !== null && ey !== null) ? store.addPoint(ex, ey, 'accent', { prog: pName }) : null;
+          const hp = store.addPoint(hx, hy, 'target', { prog: pName });
           const sideLbl = n !== null ? (n < 0 ? '左' : '右') + f1(Math.abs(n)) + 'm' : '';
-          if (byId(bid)) addLine(bid, hid, 'dash', sideLbl);
+          if (bp && hp) store.addLine(bp.id, hp.id, 'dash', sideLbl);
         }
       } else if (pName === 'MENSEK' && (lbl === 'AREA(M2)' || lbl === 'SHUCHO(M)')) {
-        if (state._polyPts.length >= 3) {
-          addLine('v' + state._polyPts.length, 'v1', 'poly', '');
-          state.polygons = [state._polyPts.slice()];
+        if (runSt.polyIds.length >= 3) {
+          store.addLine(runSt.polyIds[runSt.polyIds.length - 1], runSt.polyIds[0], 'poly', '');
+          store.setPolygon(runSt.polyIds, runSt.polyAdded);
+          runSt.polyAdded = true;
         }
         const area = Math.abs(num(vars.S) || 0) / 2, perim = num(vars.L) || 0;
-        state.note = '面積 ' + f3(area) + '㎡ / 周長 ' + f3(perim) + 'm';
+        store.setMeta(undefined, '面積 ' + f3(area) + '㎡ / 周長 ' + f3(perim) + 'm');
       } else if (pName === 'KANSOKU' && lbl === 'Y') {
         const { ox, oy } = currentStation(vars);
         const x = num(vars.X), y = num(vars.Y);
-        if (!byId('st0') && ox !== null && oy !== null) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
+        if (!runSt.stId && ox !== null && oy !== null) {
+          const st = store.addPoint(ox, oy, 'station', { prog: pName });
+          if (st) runSt.stId = st.id;
+        }
         if (x !== null && y !== null) {
-          const id = 'p' + (++state._seq);
-          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
-          const d = distPts(byId(state._stId), pt);
-          if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
+          const pt = store.addPoint(x, y, 'target', { prog: pName });
+          const d = distPts(store.byId(runSt.stId), pt);
+          if (runSt.stId && pt) store.addLine(runSt.stId, pt.id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'NINI' && lbl === 'OY') {
-        upsert('st0', 'O', num(vars.U), num(vars.V), 'station');
-        state._stId = 'st0';
-        for (const p of state.points) if (p.role === 'known') addLine('st0', p.id, 'dash', '');
+        const st = store.addPoint(num(vars.U), num(vars.V), 'station', { prog: pName });
+        if (st) {
+          runSt.stId = st.id;
+          for (const p of store.snapshot().points) if (p.role === 'known') store.addLine(st.id, p.id, 'dash', '');
+        }
       }
     }
 
-    function onDone(vars, results) {
-      if (mainProg === 'MENSEK' && state._polyPts.length >= 3) {
-        addLine('v' + state._polyPts.length, 'v1', 'poly', '');
-        state.polygons = [state._polyPts.slice()];
+    function onDone() {
+      if (mainProg === 'MENSEK' && runSt.polyIds.length >= 3) {
+        store.addLine(runSt.polyIds[runSt.polyIds.length - 1], runSt.polyIds[0], 'poly', '');
+        store.setPolygon(runSt.polyIds, runSt.polyAdded);
+        runSt.polyAdded = true;
       }
     }
 
-    function snapshot() {
-      return {
-        prog: state.prog,
-        points: state.points.map(p => ({ ...p })),
-        lines: state.lines.map(l => ({ ...l })),
-        polygons: state.polygons.map(pg => pg.map(pt => ({ ...pt }))),
-        note: state.note,
-        latest: state.latest ? { ...state.latest } : null
-      };
-    }
-
-    return { onInput, onPause, onDone, snapshot };
+    return { onInput, onPause, onDone, snapshot: () => store.snapshot(), store };
   }
 
   // 共通のスケール計算（X=北↑、Y=東→、必ず 1:1 実縮尺）
@@ -369,7 +505,7 @@
     return { baseCx, baseCy, baseScale, scale };
   }
 
-  // SVG 座標グラフ生成（測量座標：X=北↑、Y=東→、1:1 等縮尺）
+  // SVG 座標グラフ生成（座標表 snap.points をそのまま参照して描画。測量座標：X=北↑、Y=東→、1:1 等縮尺）
   function renderSvg(snap, opt) {
     opt = opt || {};
     const W = Math.max(120, Math.round(opt.width || 320));
@@ -393,7 +529,7 @@
         + '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="' + axisCol + '" stroke-width="1"/>'
         + '<text x="' + (padL + 6) + '" y="' + (padT + 12) + '" fill="' + subCol + '" font-size="11" font-weight="700">N (X↑)</text>'
         + '<text x="' + (W - padR - 4) + '" y="' + (H - padB - 5) + '" text-anchor="end" fill="' + subCol + '" font-size="11" font-weight="700">E (Y→)</text>'
-        + '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="' + subCol + '" font-size="12">座標を入力すると図が出ます</text>'
+        + '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="' + subCol + '" font-size="12">座標を入力すると図と表に記録されます</text>'
         + '</svg>';
     }
 
@@ -431,14 +567,12 @@
     out.push('<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '" fill="none" stroke="' + axisCol + '" stroke-width="1"/>');
 
     out.push('<g clip-path="url(#' + clipId + ')">');
-    // 多角形（MENSEK）
     for (const pg of polys) {
       if (pg.length < 3) continue;
       const d = pg.map(pt => sx(pt.y).toFixed(1) + ',' + sy(pt.x).toFixed(1)).join(' ');
       out.push('<polygon points="' + d + '" fill="' + (dark ? '#2ecc7133' : '#1b7a3d28') + '" stroke="' + (dark ? '#6ee7a0' : '#1b6b36') + '" stroke-width="1.8"/>');
     }
 
-    // 線分
     const byId = new Map(pts.map(p => [p.id, p]));
     for (const l of lines) {
       const a = byId.get(l.from), b = byId.get(l.to);
@@ -455,7 +589,6 @@
       }
     }
 
-    // 点マーカーとラベル
     for (const p of pts) {
       const px = sx(p.y), py = sy(p.x);
       if (p.role === 'station') {
@@ -467,14 +600,13 @@
       } else {
         out.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.3" fill="' + (dark ? '#4ade80' : '#15803d') + '" stroke="' + bg + '" stroke-width="1.5"/>');
       }
-      const lx = px > W - padR - 34 ? px - 7 : px + 7;
-      const anchor = px > W - padR - 34 ? 'end' : 'start';
+      const lx = px > W - padR - 36 ? px - 7 : px + 7;
+      const anchor = px > W - padR - 36 ? 'end' : 'start';
       const ly = py < padT + 16 ? py + 13 : py - 5;
       out.push('<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '" fill="' + txtCol + '" stroke="' + bg + '" stroke-width="3" paint-order="stroke" font-size="11" font-weight="700">' + esc(p.label) + '</text>');
     }
     out.push('</g>');
 
-    // 方位標（N / X↑）とスケールバー
     out.push('<text x="' + (padL + 6) + '" y="' + (padT - 5) + '" fill="' + subCol + '" font-size="10" font-weight="700">N (X↑)　E (Y→)</text>');
     const barM = niceStep(80 / scale, 1);
     const barPx = Math.min(plotW * 0.4, Math.max(24, barM * scale));
@@ -486,15 +618,7 @@
     return out.join('');
   }
 
-  const ROLE_JA = {
-    station: '器械点',
-    known: '基準点',
-    target: '求点',
-    accent: '交点/足',
-    vertex: '頂点'
-  };
-
-  // 座標表用の行データを生成（点名・種別・X・Y・距離(m)）
+  // 座標表用の行データを生成（点名・X・Y・種別・距離(m)）
   function toTableRows(snap) {
     const pts = (snap && snap.points) || [];
     const lines = (snap && snap.lines) || [];
@@ -507,20 +631,21 @@
         if (other) dist = Math.hypot(p.x - other.x, p.y - other.y).toFixed(3);
       }
       return {
+        id: p.id,
         label: p.label || '',
-        role: ROLE_JA[p.role] || '測点',
         x: f3(p.x),
         y: f3(p.y),
+        role: ROLE_JA[p.role] || '測点',
         dist
       };
     });
   }
 
-  // スプレッドシート（Excel / Google スプレッドシート）貼り付け用 TSV（タブ区切り）
+  // スプレッドシート貼り付け用 TSV（点名, X, Y, 種別, 距離(m)）
   function toTSV(snap) {
     const rows = toTableRows(snap);
-    const lines = ['点名\t種別\tX\tY\t距離(m)'];
-    for (const r of rows) lines.push([r.label, r.role, r.x, r.y, r.dist].join('\t'));
+    const lines = ['点名\tX\tY\t種別\t距離(m)'];
+    for (const r of rows) lines.push([r.label, r.x, r.y, r.role, r.dist].join('\t'));
     return lines.join('\n');
   }
 
@@ -528,9 +653,27 @@
   function toCSV(snap) {
     const rows = toTableRows(snap);
     const q = v => /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-    const lines = ['点名,種別,X,Y,距離(m)'];
-    for (const r of rows) lines.push([r.label, r.role, r.x, r.y, r.dist].map(q).join(','));
+    const lines = ['点名,X,Y,種別,距離(m)'];
+    for (const r of rows) lines.push([r.label, r.x, r.y, r.role, r.dist].map(q).join(','));
     return lines.join('\n');
+  }
+
+  function csvFilename() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return 'zahyo_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.csv';
+  }
+
+  function downloadCsvFile(doc, win, csvText, name) {
+    const blob = new Blob(['\uFEFF' + csvText], { type: 'text/csv;charset=utf-8' });
+    const url = (win.URL || URL).createObjectURL(blob);
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = name || csvFilename();
+    doc.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => (win.URL || URL).revokeObjectURL(url), 1000);
   }
 
   async function copyText(doc, win, text) {
@@ -552,7 +695,7 @@
     } catch { return false; }
   }
 
-  // 拡大ビューア用：拡大・縮小・移動（ドラッグ／ボタン／ホイール／2本指ピンチ）＋座標表・コピー付きマウント
+  // 拡大ビューア用：拡大・縮小・移動＋座標表（点名クリック／ダブルタップ編集・TSVコピー・CSV出力・削除・クリア）
   function mountInteractive(host, snap, opt) {
     opt = opt || {};
     const doc = host.ownerDocument || document;
@@ -573,19 +716,22 @@
       + '<span class="cg-zsep" aria-hidden="true"></span>'
       + '<button type="button" class="cg-zbtn cg-tbl-toggle" data-tbl="toggle" title="座標一覧表の表示切替">座標表</button>'
       + '<button type="button" class="cg-zbtn cg-copy-btn" data-copy="tsv" title="タブ区切りでコピー（Excel・Googleスプレッドシートへそのまま貼り付け可）">表をコピー</button>'
+      + '<button type="button" class="cg-zbtn cg-csv-btn" data-dl="csv" title="CSVファイルをダウンロード">CSV出力</button>'
       + '<span class="cg-zpct">100%</span>'
       + '<span class="cg-zinfo"></span>'
       + '</div>'
       + '<div class="cg-zoom-stage" title="ドラッグで移動・ホイールで拡大縮小"></div>'
       + '<div class="cg-tbl-box" hidden>'
       + '<div class="cg-tbl-head">'
-      + '<b>座標一覧</b>'
+      + '<b>座標一覧（点名クリック／ダブルタップで変更可）</b>'
       + '<div class="cg-tbl-acts">'
-      + '<button type="button" class="cg-zbtn cg-copy-btn" data-copy="tsv">スプレッドシート用コピー</button>'
+      + '<button type="button" class="cg-zbtn cg-copy-btn" data-copy="tsv">コピー（表計算）</button>'
       + '<button type="button" class="cg-zbtn" data-copy="csv">CSVコピー</button>'
+      + '<button type="button" class="cg-zbtn cg-csv-btn" data-dl="csv">CSV出力</button>'
+      + (opt.onClear ? '<button type="button" class="cg-zbtn cg-clr-btn" data-clr="all" title="蓄積した座標一覧をすべて消去">クリア</button>' : '')
       + '</div>'
       + '</div>'
-      + '<div class="cg-tbl-scroll"><table class="cg-tbl"><thead><tr><th>点名</th><th>種別</th><th>X</th><th>Y</th><th>距離(m)</th></tr></thead><tbody></tbody></table></div>'
+      + '<div class="cg-tbl-scroll"><table class="cg-tbl"><thead><tr><th>点名</th><th>X</th><th>Y</th><th>種別</th><th>距離(m)</th>' + (opt.onDelete ? '<th></th>' : '') + '</tr></thead><tbody></tbody></table></div>'
       + '</div>';
     const stage = wrap.querySelector('.cg-zoom-stage');
     const info = wrap.querySelector('.cg-zinfo');
@@ -604,16 +750,77 @@
       else if (s && s.latest) info.textContent = s.latest.label + '：X=' + f3(s.latest.x) + '  Y=' + f3(s.latest.y);
       else info.textContent = 'ドラッグで移動・ホイールで拡縮';
     }
+    function startEditCell(cell, ptId, curLabel) {
+      if (cell.querySelector('input')) return;
+      const inp = doc.createElement('input');
+      inp.type = 'text';
+      inp.className = 'cg-name-in';
+      inp.value = curLabel;
+      inp.maxLength = 32;
+      inp.setAttribute('aria-label', '点の名前');
+      let done = false;
+      const commit = saveIt => {
+        if (done) return;
+        done = true;
+        const val = inp.value.trim();
+        if (saveIt && val && val !== curLabel && opt.onRename) {
+          opt.onRename(ptId, val);
+          flashStatus('点名を「' + val + '」に変更しました');
+        } else {
+          renderTable(currentSnap);
+        }
+      };
+      inp.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+      });
+      inp.addEventListener('blur', () => commit(true));
+      cell.innerHTML = '';
+      cell.append(inp);
+      inp.focus();
+      inp.select();
+    }
     function renderTable(s) {
       const rows = toTableRows(s);
+      const cols = opt.onDelete ? 6 : 5;
       if (!rows.length) {
-        tblBody.innerHTML = '<tr><td colspan="5" class="cg-tbl-empty">座標データがまだありません</td></tr>';
+        tblBody.innerHTML = '<tr><td colspan="' + cols + '" class="cg-tbl-empty">座標データがまだありません</td></tr>';
         return;
       }
       tblBody.innerHTML = rows.map(r =>
-        '<tr><td>' + esc(r.label) + '</td><td>' + esc(r.role) + '</td><td class="num">' + esc(r.x) + '</td><td class="num">' + esc(r.y) + '</td><td class="num">' + esc(r.dist) + '</td></tr>'
+        '<tr>'
+        + '<td class="cg-name-cell" data-pt-id="' + esc(r.id) + '">'
+        + (opt.onRename
+          ? '<button type="button" class="cg-name-btn" data-edit-pt="' + esc(r.id) + '" title="クリックまたはダブルタップで点名を変更">' + esc(r.label) + '</button>'
+          : esc(r.label))
+        + '</td>'
+        + '<td class="num">' + esc(r.x) + '</td>'
+        + '<td class="num">' + esc(r.y) + '</td>'
+        + '<td>' + esc(r.role) + '</td>'
+        + '<td class="num">' + esc(r.dist) + '</td>'
+        + (opt.onDelete ? '<td class="cg-del-cell"><button type="button" class="cg-del-btn" data-del-pt="' + esc(r.id) + '" aria-label="点 ' + esc(r.label) + ' を削除" title="この行を削除">×</button></td>' : '')
+        + '</tr>'
       ).join('');
     }
+    tblBody.addEventListener('click', e => {
+      const del = e.target.closest('[data-del-pt]');
+      if (del && opt.onDelete) {
+        opt.onDelete(del.dataset.delPt);
+        return;
+      }
+      const btn = e.target.closest('[data-edit-pt]');
+      if (btn && opt.onRename) {
+        const cell = btn.closest('.cg-name-cell');
+        startEditCell(cell, btn.dataset.editPt, btn.textContent);
+      }
+    });
+    tblBody.addEventListener('dblclick', e => {
+      const cell = e.target.closest('.cg-name-cell');
+      if (!cell || !opt.onRename) return;
+      const btn = cell.querySelector('[data-edit-pt]');
+      if (btn) startEditCell(cell, btn.dataset.editPt, btn.textContent);
+    });
     function applyTableVis() {
       tblBox.hidden = !showTable;
       tblToggle.classList.toggle('on', showTable);
@@ -672,6 +879,19 @@
       const ok = await copyText(doc, win, text);
       flashStatus(ok ? (kind === 'csv' ? 'CSVコピー完了（' : '表をコピーしました（') + rows.length + '点）' : 'コピーできませんでした');
     }));
+    wrap.querySelectorAll('[data-dl="csv"]').forEach(b => b.addEventListener('click', () => {
+      const rows = toTableRows(currentSnap);
+      if (!rows.length) { flashStatus('出力する座標がありません'); return; }
+      const csv = toCSV(currentSnap);
+      const fn = csvFilename();
+      if (opt.onDownloadCsv) opt.onDownloadCsv(csv, fn);
+      else downloadCsvFile(doc, win, csv, fn);
+      flashStatus('CSV出力完了（' + rows.length + '点）');
+    }));
+    const clrBtn = wrap.querySelector('[data-clr="all"]');
+    if (clrBtn && opt.onClear) {
+      clrBtn.addEventListener('click', () => opt.onClear());
+    }
 
     // 1本指／マウスドラッグで移動、2本指ピンチで拡大・縮小＋移動
     const pointers = new Map();
@@ -753,5 +973,5 @@
     };
   }
 
-  root.FxCoordGraph = { isSurveyProg, createTracker, renderSvg, mountInteractive, toTableRows, toTSV, toCSV };
+  root.FxCoordGraph = { isSurveyProg, createStore, createTracker, renderSvg, mountInteractive, toTableRows, toTSV, toCSV, csvFilename };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -612,31 +612,36 @@
     const fixed = FxProgInfo.tidy('ZAHYO', withoutMenu);
     return FxBasic.meta(fixed).menu.length;
   });
-  // ---- 座標グラフ（coordgraph.js）の単体試験 ----
-  test('FxCoordGraph：GYAKU 入力で P1・P2 と測線・SVG が生成される', true, () => {
+  // ---- 座標グラフ＆永続座標表（coordgraph.js）の単体試験 ----
+  test('FxCoordGraph：GYAKU 入力で連番 1・2 と測線・SVG が生成される', true, () => {
     const tr = FxCoordGraph.createTracker('GYAKU');
     const vars = { U: 100, V: 200, P: 103, Q: 204, I: 5, W: 53.13 };
+    tr.onInput({ prog: 'GYAKU', label: 'X1', target: 'U' }, 100, vars);
     tr.onInput({ prog: 'GYAKU', label: 'Y1', target: 'V' }, 200, vars);
+    tr.onInput({ prog: 'GYAKU', label: 'X2', target: 'P' }, 103, vars);
     tr.onInput({ prog: 'GYAKU', label: 'Y2', target: 'Q' }, 204, vars);
     tr.onPause({ prog: 'GYAKU' }, vars, [{ text: 'HD', value: false }, { text: '5.000', value: true }]);
     const snap = tr.snapshot();
     const svg = FxCoordGraph.renderSvg(snap, { width: 300, height: 220 });
-    return snap.points.length === 2 && snap.lines.length === 1 && svg.includes('<svg') && svg.includes('P1') && svg.includes('P2');
+    return snap.points.length === 2 && snap.points[0].label === '1' && snap.points[1].label === '2' && snap.lines.length === 1 && svg.includes('<svg') && svg.includes('>1<') && svg.includes('>2<');
   });
   test('FxCoordGraph：MENSEK 3頂点で閉多角形(polygon)が生成される', true, () => {
     const tr = FxCoordGraph.createTracker('MENSEK');
     const vars = { N: 3, E: 0, F: 0, P: 10, Q: 0, S: 60, L: 27.662 };
     tr.onInput({ prog: 'MENSEK', label: 'TEN-SU', target: 'N' }, 3, vars);
+    tr.onInput({ prog: 'MENSEK', label: 'X1', target: 'E' }, 0, vars);
     tr.onInput({ prog: 'MENSEK', label: 'Y1', target: 'F' }, 0, vars);
+    tr.onInput({ prog: 'MENSEK', label: 'PX', target: 'P' }, 10, vars);
     tr.onInput({ prog: 'MENSEK', label: 'PY', target: 'Q' }, 0, vars);
     vars.P = 0; vars.Q = 6;
+    tr.onInput({ prog: 'MENSEK', label: 'PX', target: 'P' }, 0, vars);
     tr.onInput({ prog: 'MENSEK', label: 'PY', target: 'Q' }, 6, vars);
     tr.onPause({ prog: 'MENSEK' }, vars, [{ text: 'AREA(M2)', value: false }]);
     const snap = tr.snapshot();
     const svg = FxCoordGraph.renderSvg(snap);
     return snap.points.length === 3 && snap.polygons.length === 1 && svg.includes('<polygon') && snap.note.includes('30.000');
   });
-  test('FxCoordGraph：SUISEN 垂線モードで測点(P)と垂線の足(足1)の両方が描かれる', true, () => {
+  test('FxCoordGraph：SUISEN 垂線モードで測点と垂線の足の両方が連番で蓄積される', true, () => {
     const tr = FxCoordGraph.createTracker('SUISEN');
     const vars = { U: 0, V: 0, P: 10, Q: 0, X: 4, Y: 3, N: 3 };
     tr.onInput({ prog: 'SUISEN', label: 'Y2', target: 'Q' }, 0, vars);
@@ -645,12 +650,14 @@
     vars.X = 4; vars.Y = 0;
     tr.onPause({ prog: 'SUISEN' }, vars, [{ text: 'AY', value: false }]);
     const snap = tr.snapshot();
-    return snap.points.length === 4 && snap.points.some(p => p.label === 'P1' && p.y === 3) && snap.points.some(p => p.label === '足1' && p.y === 0);
+    return snap.points.length === 4 && snap.points.some(p => p.x === 4 && p.y === 3) && snap.points.some(p => p.x === 4 && p.y === 0 && p.role === 'accent');
   });
   test('FxCoordGraph：縦横比が常に 1:1（X=10m と Y=10m の SVG 長さが一致）', true, () => {
     const tr = FxCoordGraph.createTracker('HOUSYA');
     const vars = { U: 0, V: 0, A: 10, B: 0, O: 1, X: 0, Y: 10, L: 10 };
+    tr.onInput({ prog: 'HOUSYA', label: 'OX', target: 'U' }, 0, vars);
     tr.onInput({ prog: 'HOUSYA', label: 'OY', target: 'V' }, 0, vars);
+    tr.onInput({ prog: 'HOUSYA', label: 'BX', target: 'A' }, 10, vars);
     tr.onInput({ prog: 'HOUSYA', label: 'BY', target: 'B' }, 0, vars);
     tr.onPause({ prog: 'HOUSYA' }, vars, [{ text: 'Y', value: false }]);
     const svg = FxCoordGraph.renderSvg(tr.snapshot(), { width: 520, height: 260 });
@@ -660,9 +667,8 @@
     const len = m => Math.hypot(Number(m[3]) - Number(m[1]), Number(m[4]) - Number(m[2]));
     return Math.abs(len(ms[0]) - len(ds[0])) < 0.3 && svg.includes('preserveAspectRatio="xMidYMid meet"');
   });
-  test('FxCoordGraph：手持ち TRV（OX=C, OY=D・旧値 U,V,L 残存）でも O=(0,0) BS=(10,0) 距離45.00m が正確に描かれる', true, () => {
+  test('FxCoordGraph：手持ち TRV（OX=C, OY=D・旧値 U,V,L 残存）でも (0,0)(10,0)(44.993,-0.785) 距離45.00m が正確に描かれる', true, () => {
     const tr = FxCoordGraph.createTracker('TRV');
-    // 以前の計算の残り値が U, V, L に残っている状態を再現
     const vars = { A: 10, B: 0, C: 0, D: 0, U: -1, V: 7, L: 31.51, X: 44.993, Y: -0.785 };
     tr.onInput({ prog: 'TRV', label: 'BX', target: 'A' }, 10, vars);
     tr.onInput({ prog: 'TRV', label: 'BY', target: 'B' }, 0, vars);
@@ -670,23 +676,37 @@
     tr.onInput({ prog: 'TRV', label: 'OY', target: 'D' }, 0, vars);
     tr.onPause({ prog: 'TRV' }, vars, [{ text: '-FY-', value: false }, { text: '-0.785', value: true }]);
     const snap = tr.snapshot();
-    const o = snap.points.find(p => p.label === 'O');
-    const bs = snap.points.find(p => p.label === 'BS');
-    const p1 = snap.points.find(p => p.label === 'P1');
+    const o = snap.points.find(p => p.x === 0 && p.y === 0);
+    const bs = snap.points.find(p => p.x === 10 && p.y === 0);
+    const p1 = snap.points.find(p => Math.abs(p.x - 44.993) < 1e-3);
     const ray = snap.lines.find(l => l.style === 'solid');
-    return o && o.x === 0 && o.y === 0 && bs && bs.x === 10 && bs.y === 0 && p1 && Math.abs(p1.x - 44.993) < 1e-3 && ray && ray.label === '45.00m';
+    return !!o && !!bs && !!p1 && ray && ray.label === '45.00m';
   });
-  test('FxCoordGraph：座標表(toTSV/toCSV)がスプレッドシート貼り付け用タブ区切りで出力される', true, () => {
-    const tr = FxCoordGraph.createTracker('GYAKU');
-    const vars = { U: 100, V: 200, P: 103, Q: 204, I: 5 };
-    tr.onInput({ prog: 'GYAKU', label: 'X1', target: 'U' }, 100, vars);
-    tr.onInput({ prog: 'GYAKU', label: 'Y1', target: 'V' }, 200, vars);
-    tr.onInput({ prog: 'GYAKU', label: 'X2', target: 'P' }, 103, vars);
-    tr.onInput({ prog: 'GYAKU', label: 'Y2', target: 'Q' }, 204, vars);
-    const snap = tr.snapshot();
+  test('FxCoordGraph：永続ストアで 2 回目以降の答えも上書きされず 1,2,3… と残り、日本語へ改名するとグラフと TSV/CSV に即反映', true, () => {
+    const st = FxCoordGraph.createStore();
+    const tr1 = FxCoordGraph.createTracker('GYAKU', st);
+    const v1 = { U: 100, V: 200, P: 103, Q: 204, I: 5 };
+    tr1.onInput({ prog: 'GYAKU', label: 'X1', target: 'U' }, 100, v1);
+    tr1.onInput({ prog: 'GYAKU', label: 'Y1', target: 'V' }, 200, v1);
+    tr1.onInput({ prog: 'GYAKU', label: 'X2', target: 'P' }, 103, v1);
+    tr1.onInput({ prog: 'GYAKU', label: 'Y2', target: 'Q' }, 204, v1);
+    // 2回目（別プログラム HOUSYA でも前の 1・2 が消えず 3 が増える）
+    const tr2 = FxCoordGraph.createTracker('HOUSYA', st);
+    const v2 = { U: 100, V: 200, X: 110, Y: 200 };
+    tr2.onInput({ prog: 'HOUSYA', label: 'OX', target: 'U' }, 100, v2);
+    tr2.onInput({ prog: 'HOUSYA', label: 'OY', target: 'V' }, 200, v2);
+    tr2.onPause({ prog: 'HOUSYA' }, v2, [{ text: 'Y', value: false }]);
+    st.renamePoint(st.snapshot().points[0].id, '基準点A');
+    const snap = st.snapshot();
     const tsv = FxCoordGraph.toTSV(snap);
     const csv = FxCoordGraph.toCSV(snap);
-    return tsv.startsWith('点名\t種別\tX\tY\t距離(m)\n') && tsv.includes('P1\t器械点\t100.000\t200.000') && tsv.includes('P2\t求点\t103.000\t204.000\t5.000') && csv.includes('P2,求点,103.000,204.000,5.000');
+    const svg = FxCoordGraph.renderSvg(snap);
+    return snap.points.length === 3
+      && snap.points[0].label === '基準点A' && snap.points[1].label === '2' && snap.points[2].label === '3'
+      && svg.includes('基準点A')
+      && tsv.startsWith('点名\tX\tY\t種別\t距離(m)\n')
+      && tsv.includes('基準点A\t100.000\t200.000')
+      && csv.includes('2,103.000,204.000,求点,5.000');
   });
   }
 

@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.5.3';
+  const VERSION = '1.5.4';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
@@ -185,7 +185,7 @@
       out.push('<div class="ln' + (l.right ? ' right' : '') + (l.inv ? ' inv' : '') + (l.small ? ' small' : '') + (l.cls ? ' ' + l.cls : '') + (l.tap !== undefined ? ' tap' : '') + '"' + (l.tap !== undefined ? ' data-tap="' + l.tap + '"' : '') + '>' + html + '</div>');
     }
     if (showSplitGraph()) {
-      const snap = run.graph.snapshot();
+      const snap = currentCoordSnap();
       const footTxt = snap.note || (snap.latest ? snap.latest.label + ' X=' + snap.latest.x.toFixed(3) + ' Y=' + snap.latest.y.toFixed(3) : '入力待ち');
       const sc = $('screen');
       const prevCv = sc.querySelector('.cg-canvas');
@@ -203,7 +203,7 @@
         if (!cv || !showSplitGraph()) return;
         const w = Math.round(cv.clientWidth), h = Math.round(cv.clientHeight);
         if (w > 60 && h > 60 && (Math.abs(w - initW) > 3 || Math.abs(h - initH) > 3)) {
-          cv.innerHTML = FxCoordGraph.renderSvg(run.graph.snapshot(), { width: w, height: h });
+          cv.innerHTML = FxCoordGraph.renderSvg(currentCoordSnap(), { width: w, height: h });
         }
       });
     } else {
@@ -278,7 +278,8 @@
     if (gBtn) gBtn.hidden = !runGuide;
     const grBtn = $('graphBtn');
     if (grBtn) {
-      const hasGraph = !!((mode === 'run' && run && run.graph) || (lastGraphSnap && lastGraphSnap.points && lastGraphSnap.points.length));
+      const snap = currentCoordSnap();
+      const hasGraph = !!((mode === 'run' && run && run.graph) || (snap && snap.points && snap.points.length));
       grBtn.hidden = !hasGraph || !!pm || mode === 'menu' || mode === 'edit';
       grBtn.classList.toggle('on', showSplitGraph());
     }
@@ -1899,11 +1900,11 @@
         onAngle: a => { S.angle = a; }, onDisp: d => { S.disp = d; }
       });
     } catch (e) { showError(e, from === 'comp' ? 'comp' : 'runlist'); return; }
-    const graph = window.FxCoordGraph && FxCoordGraph.isSurveyProg(p.name) ? FxCoordGraph.createTracker(p.name) : null;
+    const graph = window.FxCoordGraph && FxCoordGraph.isSurveyProg(p.name) ? FxCoordGraph.createTracker(p.name, ensureCoordStore()) : null;
     run = { gen, prog: p, from, grid: newGrid(), results: [], wait: null, done: false, stopped: false, broke: false, lastLine: 1, lastProg: p.name, inToks: [], inCur: 0,
       preset: opt && Array.isArray(opt.preset) ? opt.preset : null, auto: !!(opt && opt.auto), presetName: (opt && opt.name) || '',
       presetText: '', seen: {}, record: isSentei(p) ? [] : null, graph, _pendingInput: null };
-    if (graph) { lastGraphSnap = graph.snapshot(); syncGraphViewers(lastGraphSnap); }
+    if (graph) { persistCoordStore(); syncGraphViewers(currentCoordSnap()); }
     if (!p.name.startsWith('(')) S.lastProg = p.name;   // 変数のタブで、このプログラムの変数の名前を出す
     mode = 'run'; lastKeyCode = 0;
     pump();
@@ -1918,8 +1919,8 @@
         if (token.stopped) return;
         if (token.graph && pendingIn) {
           token.graph.onInput(pendingIn.ev, pendingIn.val, S.vars);
-          lastGraphSnap = token.graph.snapshot();
-          syncGraphViewers(lastGraphSnap);
+          persistCoordStore();
+          syncGraphViewers(currentCoordSnap());
         }
         if (st.done) {
           token.done = true; token.wait = null;
@@ -1927,8 +1928,8 @@
           if (st.value && st.value.last) S.vars.Ans = st.value.last.value;
           if (token.graph) {
             token.graph.onDone(S.vars, token.results);
-            lastGraphSnap = token.graph.snapshot();
-            syncGraphViewers(lastGraphSnap);
+            persistCoordStore();
+            syncGraphViewers(currentCoordSnap());
           }
           save(); render();
           if (token.record && !token.stopped) setTimeout(() => afterSentei(token), 50);
@@ -1938,8 +1939,8 @@
         if (ev.line) token.lastLine = ev.line;
         if (ev.prog) token.lastProg = ev.prog;
         if (!token.graph && ev.prog && window.FxCoordGraph && FxCoordGraph.isSurveyProg(ev.prog)) {
-          token.graph = FxCoordGraph.createTracker(ev.prog);
-          lastGraphSnap = token.graph.snapshot();
+          token.graph = FxCoordGraph.createTracker(ev.prog, ensureCoordStore());
+          persistCoordStore();
         }
         if (ev.type === 'tick') { render(); setTimeout(() => pump(), 0); return; }
         if (ev.type === 'input') {
@@ -1981,8 +1982,8 @@
         if (ev.type === 'pause') {
           if (token.graph) {
             token.graph.onPause(ev, S.vars, token.results);
-            lastGraphSnap = token.graph.snapshot();
-            syncGraphViewers(lastGraphSnap);
+            persistCoordStore();
+            syncGraphViewers(currentCoordSnap());
           }
           if (token.auto) continue;   // 呼び出した線形を全部そのまま入れるときは、途中の ◢ で止めない
           token.wait = ev; render(); return;
@@ -2223,11 +2224,57 @@
     out.push('<p class="guide-note">※ この説明画面はアプリ限定機能です。実機（fx-5800P）へ転送するときは日本語コメント行が自動で除かれ、そのまま動作します。</p>');
     return out.join('');
   }
-  // ---- 座標グラフ表示状態（PC・タブレットは液晶内へ自動分割、拡大は独立別窓、スマホは全画面） ----
+  // ---- 永続座標表（A〜Z とは別に 1, 2, 3, ... と残し、グラフはこの表を参照する） ----
+  let coordStore = null;
   let graphPref = null;      // null=自動(768px以上ON / 未満OFF)、true/false=手動切替
-  let lastGraphSnap = null;
   let graphModal = null;
   let graphPopup = null;
+  function ensureCoordStore() {
+    if (!coordStore && window.FxCoordGraph) coordStore = FxCoordGraph.createStore(S.coordLog);
+    return coordStore;
+  }
+  function currentCoordSnap() {
+    const st = ensureCoordStore();
+    return st ? st.snapshot() : { prog: '', points: [], lines: [], polygons: [], note: '', latest: null };
+  }
+  function persistCoordStore() {
+    if (!coordStore) return;
+    S.coordLog = coordStore.exportData();
+    save();
+  }
+  function onCoordStoreMutated() {
+    persistCoordStore();
+    const snap = currentCoordSnap();
+    syncGraphViewers(snap);
+    render();
+  }
+  function graphViewCallbacks() {
+    return {
+      onRename(id, newName) {
+        const st = ensureCoordStore();
+        if (st && st.renamePoint(id, newName)) onCoordStoreMutated();
+      },
+      onDelete(id) {
+        const st = ensureCoordStore();
+        if (st && st.removePoint(id)) onCoordStoreMutated();
+      },
+      async onClear() {
+        const st = ensureCoordStore();
+        if (!st || !st.snapshot().points.length) return;
+        if (window.FxDialog) {
+          const ok = await FxDialog.confirm('座標表をクリア', '蓄積した座標データ（' + st.snapshot().points.length + '点）をすべて消去しますか？\n※ A〜Z の電卓変数は消えません。', 'クリア', 'danger');
+          if (!ok) return;
+        }
+        st.clear();
+        onCoordStoreMutated();
+        toast('座標表をクリアしました');
+      },
+      onDownloadCsv(csvText, filename) {
+        download(filename, '\uFEFF' + csvText, 'text/csv;charset=utf-8');
+        toast('CSV を出力しました：' + filename);
+      }
+    };
+  }
   function syncGraphViewers(snap) {
     if (graphModal) graphModal.update(snap);
     if (graphPopup && graphPopup.win && !graphPopup.win.closed) {
@@ -2235,12 +2282,12 @@
     }
   }
   function openGraphPopup(snap) {
-    const data = snap || (run && run.graph ? run.graph.snapshot() : lastGraphSnap);
+    const data = snap || currentCoordSnap();
     if (!data || !window.FxCoordGraph) return;
-    const w = window.open('', 'fx5800p-coord-graph', 'width=720,height=720,resizable=yes,scrollbars=no');
+    const w = window.open('', 'fx5800p-coord-graph', 'width=760,height=740,resizable=yes,scrollbars=no');
     if (!w) { toast('ポップアップがブロックされました（ブラウザ設定を確認してください）', 5000); return; }
     w.document.open();
-    w.document.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>測量座標グラフ</title>'
+    w.document.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>測量座標グラフ・座標表</title>'
       + '<style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#16181c;color:#eef0f4;font-family:system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}'
       + 'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#252830;border-bottom:1px solid #3c404a;font-size:13px}'
       + 'header b{color:#fff} header span{color:#9ea5b2;font-size:12px}'
@@ -2250,26 +2297,31 @@
       + '.cg-zbtn{min-height:32px;padding:3px 10px;border:1px solid #525763;border-radius:7px;background:#30343e;color:#eef0f4;font-size:12.5px;font-weight:700;cursor:pointer}'
       + '.cg-zbtn:active,.cg-zbtn.on{background:#e0a12a;color:#1a1915;border-color:#e0a12a}'
       + '.cg-copy-btn{background:#294635;border-color:#3f7a56;color:#d6f5e3}'
+      + '.cg-csv-btn{background:#283d59;border-color:#446ea3;color:#dbeafe}'
+      + '.cg-clr-btn{background:#4a2528;border-color:#8a3e44;color:#ffd5d8}'
       + '.cg-pan{min-width:34px;padding:3px 8px}'
       + '.cg-zsep{width:1px;height:20px;background:#444854;margin:0 2px}'
       + '.cg-zpct{font:700 12px Consolas,monospace;color:#aab4c4;padding:0 4px}'
       + '.cg-zinfo{margin-left:auto;font:600 12px Consolas,monospace;color:#ffd27a}'
       + '.cg-zoom-stage{flex:1;min-height:180px;border:1px solid #3c404a;border-radius:8px;overflow:hidden;background:#16181c;touch-action:none;cursor:grab}'
       + '.cg-zoom-stage:active{cursor:grabbing} .cg-svg{width:100%;height:100%;display:block}'
-      + '.cg-tbl-box{flex:0 0 auto;max-height:42%;display:flex;flex-direction:column;border:1px solid #3c404a;border-radius:8px;background:#1c1e24;overflow:hidden}'
+      + '.cg-tbl-box{flex:0 0 auto;max-height:46%;display:flex;flex-direction:column;border:1px solid #3c404a;border-radius:8px;background:#1c1e24;overflow:hidden}'
       + '.cg-tbl-box[hidden]{display:none}'
       + '.cg-tbl-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:#262932;border-bottom:1px solid #3c404a;font-size:12.5px}'
-      + '.cg-tbl-acts{display:flex;gap:6px}'
+      + '.cg-tbl-acts{display:flex;flex-wrap:wrap;gap:6px}'
       + '.cg-tbl-scroll{overflow:auto;overscroll-behavior:contain}'
       + '.cg-tbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}'
-      + '.cg-tbl th,.cg-tbl td{padding:5px 8px;border-bottom:1px solid #2e323c;text-align:left;white-space:nowrap}'
+      + '.cg-tbl th,.cg-tbl td{padding:4px 8px;border-bottom:1px solid #2e323c;text-align:left;white-space:nowrap}'
       + '.cg-tbl th{position:sticky;top:0;background:#22252d;color:#aab4c4;font-weight:700}'
-      + '.cg-tbl td.num,.cg-tbl th:nth-child(n+3){text-align:right;font-family:Consolas,monospace}'
+      + '.cg-tbl td.num,.cg-tbl th:nth-child(2),.cg-tbl th:nth-child(3),.cg-tbl th:nth-child(5){text-align:right;font-family:Consolas,monospace}'
+      + '.cg-name-btn{min-width:3em;padding:2px 8px;border:1px dashed #596070;border-radius:5px;background:#262a34;color:#ffd27a;font-weight:700;text-align:left;cursor:text}'
+      + '.cg-name-in{width:8.5em;padding:2px 6px;border:2px solid #e0a12a;border-radius:5px;background:#14161b;color:#fff;font-size:13px}'
+      + '.cg-del-btn{border:1px solid #593538;background:#352023;color:#ff9aa2;border-radius:5px;padding:1px 7px;cursor:pointer}'
       + '.cg-tbl-empty{text-align:center;color:#9aa3b2;padding:12px}</style></head>'
-      + '<body><header><b>座標グラフ（X=北↑・Y=東→・1:1実縮尺）</b><span>ドラッグで移動・ホイールで拡大縮小</span></header><div id="host"></div></body></html>');
+      + '<body><header><b>座標グラフ・座標表（X=北↑・Y=東→・1:1実縮尺）</b><span>ドラッグで移動・ホイールで拡大縮小</span></header><div id="host"></div></body></html>');
     w.document.close();
     const host = w.document.getElementById('host');
-    const view = FxCoordGraph.mountInteractive(host, data, { dark: true, showTable: true });
+    const view = FxCoordGraph.mountInteractive(host, data, Object.assign({ dark: true, showTable: true }, graphViewCallbacks()));
     graphPopup = { win: w, view };
     w.addEventListener('resize', () => view.redraw());
     w.addEventListener('beforeunload', () => { view.destroy(); if (graphPopup && graphPopup.win === w) graphPopup = null; });
@@ -2291,7 +2343,7 @@
   }
   function openGraphViewer(snap, opt) {
     opt = opt || {};
-    const data = snap || (run && run.graph ? run.graph.snapshot() : lastGraphSnap);
+    const data = snap || currentCoordSnap();
     if (!data || !window.FxCoordGraph) { toast('表示できる座標データがまだありません'); return; }
     if (graphModal) {
       graphModal.update(data);
@@ -2304,7 +2356,7 @@
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', '測量座標グラフ');
     el.innerHTML = '<div class="guide-head">'
-      + '<div class="guide-ht"><b class="guide-title">座標グラフ（X=北↑・Y=東→）</b><span class="guide-code">' + esc(data.prog || '') + '</span></div>'
+      + '<div class="guide-ht"><b class="guide-title">座標グラフ・座標表（X=北↑・Y=東→）</b><span class="guide-code">' + esc(data.prog || '') + '</span></div>'
       + '<div class="guide-head-acts">'
       + '<button type="button" class="guide-pop-btn" title="ブラウザの独立ウィンドウで開く">別ウィンドウ</button>'
       + '<button type="button" class="guide-close-top" aria-label="閉じる">閉じる</button>'
@@ -2347,7 +2399,7 @@
     el.querySelector('.guide-close-bar').addEventListener('click', closeGraphViewer);
     window.addEventListener('resize', onResize);
     document.body.append(el);
-    mounted = FxCoordGraph.mountInteractive(body, data, { dark: true, showTable: !!opt.showTable });
+    mounted = FxCoordGraph.mountInteractive(body, data, Object.assign({ dark: true, showTable: !!opt.showTable }, graphViewCallbacks()));
     graphModal = {
       el, onResize,
       destroy: () => mounted && mounted.destroy && mounted.destroy(),
@@ -3016,7 +3068,8 @@
     document.addEventListener('keyup', e => {
       if (e.key !== 'Shift' || !shiftAlone) return;
       shiftAlone = false;
-      if (e.ctrlKey || e.altKey || e.metaKey || mode === 'name' || document.documentElement.classList.contains('dlg-open')) return;
+      const ae = document.activeElement;
+      if (e.ctrlKey || e.altKey || e.metaKey || mode === 'name' || document.documentElement.classList.contains('dlg-open') || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae !== $('editor') && ae !== $('kbd'))) return;
       press('SHIFT');
     });
     window.addEventListener('blur', () => { shiftAlone = false; });
@@ -3024,8 +3077,10 @@
     document.addEventListener('keydown', e => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Shift') return;
-      // ダイアログ（配置・座標一覧から など）を開いている間は、電卓のキーにしない
+      // ダイアログ（配置・座標一覧から など）または座標表の点名入力欄へ入力中は電卓キーにしない
       if (document.documentElement.classList.contains('dlg-open')) return;
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae !== $('editor') && ae !== $('kbd')) return;
       // 候補が出ているとき：Tab で決定、↑↓ で選ぶ、Esc で閉じる
       if (cand.list.length && cand.kind === mode) {
         if (e.key === 'Tab') { e.preventDefault(); acceptCand(); return; }
