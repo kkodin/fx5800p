@@ -587,11 +587,18 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
 }
 .guide-close-bar:active { filter: brightness(1.1); }
 
+.guide-head-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.guide-pop-btn {
+  min-height: 34px; padding: 4px 10px; border: 1px solid #525763; border-radius: 8px;
+  background: #2f3a4d; color: #dbeafe; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.guide-pop-btn:hover { background: #3b4b66; }
+
 /* スマホ（768px未満）：全画面表示＋下部固定の閉じる帯 */
 @media (max-width: 767px) {
   .guide-panel { inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: 100dvh; border-radius: 0; border: 0; }
   .guide-head { padding-top: max(10px, env(safe-area-inset-top)); cursor: default; }
-  .guide-close-top { display: none; }
+  .guide-close-top, .guide-pop-btn { display: none; }
   .guide-foot { display: block; }
 }
 /* PC・タブレット（768px以上）：電卓の横に浮動表示して見ながら操作可能 */
@@ -605,8 +612,18 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
     left: 6px; top: calc(50% + 4px); right: auto;
     width: calc(44% - 12px); max-width: none; height: calc(50% - 10px); max-height: calc(50dvh - 10px);
   }
+  /* 座標グラフの「拡大」は独立した大きめの別窓（中央浮動・ドラッグ移動＆右下リサイズ可） */
+  .guide-panel.graph-panel,
+  html.lo-free .guide-panel.graph-panel {
+    left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%);
+    width: min(680px, 86vw); height: min(660px, 86dvh);
+    max-width: 94vw; max-height: 92dvh;
+    min-width: 340px; min-height: 320px;
+    resize: both; overflow: hidden; z-index: 130;
+    border: 1px solid #6a7080; box-shadow: 0 16px 52px #000d;
+  }
   .guide-head { cursor: move; border-radius: 12px 12px 0 0; }
-  .guide-close-top { display: inline-flex; align-items: center; justify-content: center; }
+  .guide-close-top, .guide-pop-btn { display: inline-flex; align-items: center; justify-content: center; }
   .guide-foot { display: none; }
 }
 @media (min-width: 768px) and (max-width: 1280px) {

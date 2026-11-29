@@ -177,13 +177,25 @@
     if (showSplitGraph()) {
       const snap = run.graph.snapshot();
       const footTxt = snap.note || (snap.latest ? snap.latest.label + ' X=' + snap.latest.x.toFixed(3) + ' Y=' + snap.latest.y.toFixed(3) : '入力待ち');
-      $('screen').innerHTML = '<div class="run-split">'
+      const sc = $('screen');
+      const prevCv = sc.querySelector('.cg-canvas');
+      const initW = prevCv && prevCv.clientWidth > 60 ? prevCv.clientWidth : Math.max(180, Math.round((sc.clientWidth || 440) * 0.48));
+      const initH = prevCv && prevCv.clientHeight > 60 ? prevCv.clientHeight : Math.max(150, Math.round((sc.clientHeight || 240) - 42));
+      sc.innerHTML = '<div class="run-split">'
         + '<div class="run-text">' + out.join('') + '</div>'
         + '<div class="run-graph">'
         + '<div class="cg-head"><span>座標図</span><button type="button" class="cg-exp" data-tap="gexpand">拡大</button></div>'
-        + '<div class="cg-canvas">' + FxCoordGraph.renderSvg(snap, { width: 320, height: 220 }) + '</div>'
+        + '<div class="cg-canvas">' + FxCoordGraph.renderSvg(snap, { width: initW, height: initH }) + '</div>'
         + '<div class="cg-foot" title="' + esc(footTxt) + '">' + esc(footTxt) + '</div>'
         + '</div></div>';
+      requestAnimationFrame(() => {
+        const cv = $('screen').querySelector('.cg-canvas');
+        if (!cv || !showSplitGraph()) return;
+        const w = Math.round(cv.clientWidth), h = Math.round(cv.clientHeight);
+        if (w > 60 && h > 60 && (Math.abs(w - initW) > 3 || Math.abs(h - initH) > 3)) {
+          cv.innerHTML = FxCoordGraph.renderSvg(run.graph.snapshot(), { width: w, height: h });
+        }
+      });
     } else {
       $('screen').innerHTML = out.join('');
     }
@@ -1863,7 +1875,7 @@
     run = { gen, prog: p, from, grid: newGrid(), results: [], wait: null, done: false, stopped: false, broke: false, lastLine: 1, lastProg: p.name, inToks: [], inCur: 0,
       preset: opt && Array.isArray(opt.preset) ? opt.preset : null, auto: !!(opt && opt.auto), presetName: (opt && opt.name) || '',
       presetText: '', seen: {}, record: isSentei(p) ? [] : null, graph, _pendingInput: null };
-    if (graph) { lastGraphSnap = graph.snapshot(); if (graphModal) graphModal.update(lastGraphSnap); }
+    if (graph) { lastGraphSnap = graph.snapshot(); syncGraphViewers(lastGraphSnap); }
     if (!p.name.startsWith('(')) S.lastProg = p.name;   // 変数のタブで、このプログラムの変数の名前を出す
     mode = 'run'; lastKeyCode = 0;
     pump();
@@ -1879,7 +1891,7 @@
         if (token.graph && pendingIn) {
           token.graph.onInput(pendingIn.ev, pendingIn.val, S.vars);
           lastGraphSnap = token.graph.snapshot();
-          if (graphModal) graphModal.update(lastGraphSnap);
+          syncGraphViewers(lastGraphSnap);
         }
         if (st.done) {
           token.done = true; token.wait = null;
@@ -1888,7 +1900,7 @@
           if (token.graph) {
             token.graph.onDone(S.vars, token.results);
             lastGraphSnap = token.graph.snapshot();
-            if (graphModal) graphModal.update(lastGraphSnap);
+            syncGraphViewers(lastGraphSnap);
           }
           save(); render();
           if (token.record && !token.stopped) setTimeout(() => afterSentei(token), 50);
@@ -1942,7 +1954,7 @@
           if (token.graph) {
             token.graph.onPause(ev, S.vars, token.results);
             lastGraphSnap = token.graph.snapshot();
-            if (graphModal) graphModal.update(lastGraphSnap);
+            syncGraphViewers(lastGraphSnap);
           }
           if (token.auto) continue;   // 呼び出した線形を全部そのまま入れるときは、途中の ◢ で止めない
           token.wait = ev; render(); return;
@@ -2183,10 +2195,47 @@
     out.push('<p class="guide-note">※ この説明画面はアプリ限定機能です。実機（fx-5800P）へ転送するときは日本語コメント行が自動で除かれ、そのまま動作します。</p>');
     return out.join('');
   }
-  // ---- 座標グラフ表示状態（PC・タブレットは液晶内へ自動分割、スマホはボタンで全画面表示） ----
+  // ---- 座標グラフ表示状態（PC・タブレットは液晶内へ自動分割、拡大は独立別窓、スマホは全画面） ----
   let graphPref = null;      // null=自動(768px以上ON / 未満OFF)、true/false=手動切替
   let lastGraphSnap = null;
   let graphModal = null;
+  let graphPopup = null;
+  function syncGraphViewers(snap) {
+    if (graphModal) graphModal.update(snap);
+    if (graphPopup && !graphPopup.closed) {
+      try { renderGraphPopup(graphPopup, snap); } catch { /* 閉じられた場合 */ }
+    }
+  }
+  function renderGraphPopup(win, snap) {
+    const stage = win.document.getElementById('stage');
+    const info = win.document.getElementById('info');
+    if (!stage) return;
+    const w = Math.max(260, Math.round(stage.clientWidth || win.innerWidth - 24));
+    const h = Math.max(240, Math.round(stage.clientHeight || win.innerHeight - 64));
+    stage.innerHTML = FxCoordGraph.renderSvg(snap, { width: w, height: h, dark: true });
+    if (info) {
+      info.textContent = (snap && snap.note) || (snap && snap.latest ? snap.latest.label + '  X=' + snap.latest.x.toFixed(3) + '  Y=' + snap.latest.y.toFixed(3) : 'X=北↑  Y=東→');
+    }
+  }
+  function openGraphPopup(snap) {
+    const data = snap || (run && run.graph ? run.graph.snapshot() : lastGraphSnap);
+    if (!data || !window.FxCoordGraph) return;
+    const w = window.open('', 'fx5800p-coord-graph', 'width=680,height=680,resizable=yes,scrollbars=no');
+    if (!w) { toast('ポップアップがブロックされました（ブラウザ設定を確認してください）', 5000); return; }
+    graphPopup = w;
+    w.document.open();
+    w.document.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>測量座標グラフ</title>'
+      + '<style>html,body{margin:0;height:100%;background:#16181c;color:#eef0f4;font-family:system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}'
+      + 'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#252830;border-bottom:1px solid #3c404a;font-size:13px}'
+      + 'header b{color:#fff} header span{color:#ffd27a;font-family:Consolas,monospace}'
+      + '#stage{flex:1;min-height:0;padding:8px} #stage svg{width:100%;height:100%;display:block}</style></head>'
+      + '<body><header><b>座標グラフ（X=北↑・Y=東→・1:1実縮尺）</b><span id="info"></span></header><div id="stage"></div></body></html>');
+    w.document.close();
+    const redraw = () => { if (!w.closed) renderGraphPopup(w, (run && run.graph ? run.graph.snapshot() : lastGraphSnap) || data); };
+    w.addEventListener('resize', redraw);
+    redraw();
+    setTimeout(redraw, 50);
+  }
   function showSplitGraph() {
     if (mode !== 'run' || !run || !run.graph || activeProgMenu()) return false;
     if (!window.FxCoordGraph) return false;
@@ -2196,9 +2245,9 @@
   function closeGraphViewer() {
     if (!graphModal) return;
     window.removeEventListener('resize', graphModal.onResize);
+    if (graphModal.destroy) graphModal.destroy();
     graphModal.el.remove();
     graphModal = null;
-    document.body.classList.remove('graph-side');
     fitLcd();
     render();
   }
@@ -2209,11 +2258,14 @@
     const el = document.createElement('aside');
     el.id = 'graphPanel';
     el.className = 'guide-panel graph-panel';
-    el.setAttribute('role', 'region');
+    el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', '測量座標グラフ');
     el.innerHTML = '<div class="guide-head">'
       + '<div class="guide-ht"><b class="guide-title">座標グラフ（X=北↑・Y=東→）</b><span class="guide-code">' + esc(data.prog || '') + '</span></div>'
+      + '<div class="guide-head-acts">'
+      + '<button type="button" class="guide-pop-btn" title="ブラウザの独立ウィンドウで開く">別ウィンドウ</button>'
       + '<button type="button" class="guide-close-top" aria-label="閉じる">閉じる</button>'
+      + '</div>'
       + '</div>'
       + '<div class="guide-body graph-panel-body"></div>'
       + '<div class="guide-foot"><button type="button" class="guide-close-bar">閉じる</button></div>';
@@ -2228,11 +2280,11 @@
       x = Math.min(Math.max(x, KEEP - w), vw - KEEP);
       y = Math.min(Math.max(y, 0), vh - hh);
       pos = { x, y };
-      el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.right = 'auto';
+      el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.right = 'auto'; el.style.transform = 'none';
     }
     let mounted = null;
     function onResize() {
-      if (!isWide()) { pos = null; el.style.left = ''; el.style.top = ''; el.style.right = ''; }
+      if (!isWide()) { pos = null; el.style.left = ''; el.style.top = ''; el.style.right = ''; el.style.transform = ''; }
       else if (pos) place(pos.x, pos.y);
       if (mounted) mounted.redraw();
     }
@@ -2247,6 +2299,7 @@
     const endDrag = e => { if (drag && e.pointerId === drag.id) drag = null; };
     head.addEventListener('pointerup', endDrag);
     head.addEventListener('pointercancel', endDrag);
+    el.querySelector('.guide-pop-btn').addEventListener('click', () => openGraphPopup());
     el.querySelector('.guide-close-top').addEventListener('click', closeGraphViewer);
     el.querySelector('.guide-close-bar').addEventListener('click', closeGraphViewer);
     window.addEventListener('resize', onResize);
@@ -2254,13 +2307,12 @@
     mounted = FxCoordGraph.mountInteractive(body, data, { dark: true });
     graphModal = {
       el, onResize,
+      destroy: () => mounted && mounted.destroy && mounted.destroy(),
       update(nextSnap) {
         el.querySelector('.guide-code').textContent = (nextSnap && nextSnap.prog) || '';
         mounted.update(nextSnap);
       }
     };
-    document.body.classList.add('graph-side');
-    fitLcd();
   }
 
   function ensureGuidePanel() {

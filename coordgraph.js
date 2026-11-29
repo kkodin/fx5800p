@@ -306,33 +306,8 @@
     return { onInput, onPause, onDone, snapshot };
   }
 
-  // SVG 座標グラフ生成（測量座標：X=北↑、Y=東→、1:1 等縮尺）
-  function renderSvg(snap, opt) {
-    opt = opt || {};
-    const W = opt.width || 320, H = opt.height || 240;
-    const padL = 40, padR = 16, padT = 20, padB = 26;
-    const plotW = Math.max(40, W - padL - padR), plotH = Math.max(40, H - padT - padB);
-    const pts = (snap && snap.points) || [];
-    const lines = (snap && snap.lines) || [];
-    const polys = (snap && snap.polygons) || [];
-    const dark = !!opt.dark;
-    const bg = dark ? '#16181c' : '#eef4e4';
-    const gridCol = dark ? '#2c313b' : '#cad6b8';
-    const axisCol = dark ? '#6e7685' : '#58694d';
-    const txtCol = dark ? '#e5e9f0' : '#1b2718';
-    const subCol = dark ? '#9aa3b2' : '#4a5c44';
-
-    if (!pts.length) {
-      return '<svg class="cg-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="座標グラフ（待機中）">'
-        + '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>'
-        + '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="' + axisCol + '" stroke-width="1"/>'
-        + '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="' + axisCol + '" stroke-width="1"/>'
-        + '<text x="' + (padL + 6) + '" y="' + (padT + 12) + '" fill="' + subCol + '" font-size="11" font-weight="700">N (X↑)</text>'
-        + '<text x="' + (W - padR - 4) + '" y="' + (H - padB - 5) + '" text-anchor="end" fill="' + subCol + '" font-size="11" font-weight="700">E (Y→)</text>'
-        + '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="' + subCol + '" font-size="12">座標を入力すると図が出ます</text>'
-        + '</svg>';
-    }
-
+  // 共通のスケール計算（X=北↑、Y=東→、必ず 1:1 実縮尺）
+  function computeMetrics(pts, plotW, plotH, zoom) {
     let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity;
     for (const p of pts) {
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
@@ -346,26 +321,58 @@
       spanY = Math.max(spanY, m * 2);
     }
     const baseCx = (minX + maxX) / 2, baseCy = (minY + maxY) / 2;
-    const baseScale = Math.min(plotW / (spanY * 1.28), plotH / (spanX * 1.28));
-    const zoom = opt.zoom || 1;
-    const scale = baseScale * zoom;
+    const baseScale = Math.min(plotW / (spanY * 1.24), plotH / (spanX * 1.24));
+    const scale = baseScale * (zoom || 1);
+    return { baseCx, baseCy, baseScale, scale };
+  }
+
+  // SVG 座標グラフ生成（測量座標：X=北↑、Y=東→、1:1 等縮尺）
+  function renderSvg(snap, opt) {
+    opt = opt || {};
+    const W = Math.max(120, Math.round(opt.width || 320));
+    const H = Math.max(120, Math.round(opt.height || 240));
+    const padL = 42, padR = 14, padT = 22, padB = 24;
+    const plotW = Math.max(40, W - padL - padR), plotH = Math.max(40, H - padT - padB);
+    const pts = (snap && snap.points) || [];
+    const lines = (snap && snap.lines) || [];
+    const polys = (snap && snap.polygons) || [];
+    const dark = !!opt.dark;
+    const bg = dark ? '#16181c' : '#eef4e4';
+    const gridCol = dark ? '#2c313b' : '#cad6b8';
+    const axisCol = dark ? '#6e7685' : '#58694d';
+    const txtCol = dark ? '#e5e9f0' : '#1b2718';
+    const subCol = dark ? '#9aa3b2' : '#4a5c44';
+
+    if (!pts.length) {
+      return '<svg class="cg-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="座標グラフ（待機中）">'
+        + '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>'
+        + '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="' + axisCol + '" stroke-width="1"/>'
+        + '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="' + axisCol + '" stroke-width="1"/>'
+        + '<text x="' + (padL + 6) + '" y="' + (padT + 12) + '" fill="' + subCol + '" font-size="11" font-weight="700">N (X↑)</text>'
+        + '<text x="' + (W - padR - 4) + '" y="' + (H - padB - 5) + '" text-anchor="end" fill="' + subCol + '" font-size="11" font-weight="700">E (Y→)</text>'
+        + '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="' + subCol + '" font-size="12">座標を入力すると図が出ます</text>'
+        + '</svg>';
+    }
+
+    const { baseCx, baseCy, scale } = computeMetrics(pts, plotW, plotH, opt.zoom || 1);
     const panU = opt.panU || 0, panV = opt.panV || 0;
     const cx = baseCx + panV, cy = baseCy + panU;
     const sx = y => padL + plotW / 2 + (y - cy) * scale;
     const sy = x => padT + plotH / 2 - (x - cx) * scale;
+    const clipId = 'cgClip_' + W + '_' + H + '_' + (dark ? 'd' : 'l');
 
-    const out = ['<svg class="cg-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="測量座標グラフ">'];
+    const out = ['<svg class="cg-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="測量座標グラフ">'];
     out.push('<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>');
 
-    // グリッド（X＝縦軸、Y＝横軸）
+    // 1:1 正方形グリッド（X・Y 同じ目盛り間隔 step）
     const visSpanY = plotW / scale, visSpanX = plotH / scale;
-    const step = niceStep(Math.max(visSpanX, visSpanY), 4);
+    const step = niceStep(Math.min(visSpanX, visSpanY), 4);
     const y0 = Math.floor((cy - visSpanY / 2) / step) * step;
     const y1 = cy + visSpanY / 2;
     const x0 = Math.floor((cx - visSpanX / 2) / step) * step;
     const x1 = cx + visSpanX / 2;
 
-    out.push('<clipPath id="cgClip"><rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '"/></clipPath>');
+    out.push('<clipPath id="' + clipId + '"><rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '"/></clipPath>');
     for (let y = y0; y <= y1 + step * 0.5; y += step) {
       const px = sx(y);
       if (px < padL - 1 || px > W - padR + 1) continue;
@@ -380,7 +387,7 @@
     }
     out.push('<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '" fill="none" stroke="' + axisCol + '" stroke-width="1"/>');
 
-    out.push('<g clip-path="url(#cgClip)">');
+    out.push('<g clip-path="url(#' + clipId + ')">');
     // 多角形（MENSEK）
     for (const pg of polys) {
       if (pg.length < 3) continue;
@@ -456,10 +463,15 @@
     else info.textContent = 'X=北↑  Y=東→';
 
     let currentSnap = snap;
-    function draw() {
+    function stageSize() {
       const r = stage.getBoundingClientRect();
-      const w = Math.max(280, Math.round(r.width || opt.width || 460));
-      const h = Math.max(220, Math.round(r.height || opt.height || 340));
+      return {
+        w: Math.max(240, Math.round(r.width || opt.width || 560)),
+        h: Math.max(200, Math.round(r.height || opt.height || 480))
+      };
+    }
+    function draw() {
+      const { w, h } = stageSize();
       stage.innerHTML = renderSvg(currentSnap, { width: w, height: h, zoom, panU, panV, dark: opt.dark !== false });
     }
     wrap.querySelectorAll('.cg-zbtn').forEach(b => b.addEventListener('click', () => {
@@ -480,13 +492,10 @@
       if (!drag || e.pointerId !== drag.id) return;
       const pts = (currentSnap && currentSnap.points) || [];
       if (!pts.length) return;
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
-      const r = stage.getBoundingClientRect();
-      const span = Math.max(maxX - minX, maxY - minY, 10) * 1.28;
-      const baseScale = Math.min(Math.max(40, r.width - 56) / span, Math.max(40, r.height - 46) / span) * zoom;
-      panU = drag.pu - (e.clientX - drag.x) / baseScale;
-      panV = drag.pv + (e.clientY - drag.y) / baseScale;
+      const { w, h } = stageSize();
+      const { scale } = computeMetrics(pts, Math.max(40, w - 56), Math.max(40, h - 46), zoom);
+      panU = drag.pu - (e.clientX - drag.x) / scale;
+      panV = drag.pv + (e.clientY - drag.y) / scale;
       draw();
     });
     const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
@@ -500,11 +509,22 @@
 
     host.innerHTML = '';
     host.append(wrap);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => draw());
+      ro.observe(stage);
+    }
     draw();
     requestAnimationFrame(draw);
     return {
-      update(nextSnap) { currentSnap = nextSnap; if (nextSnap && nextSnap.note) info.textContent = nextSnap.note; draw(); },
-      redraw: draw
+      update(nextSnap) {
+        currentSnap = nextSnap;
+        if (nextSnap && nextSnap.note) info.textContent = nextSnap.note;
+        else if (nextSnap && nextSnap.latest) info.textContent = nextSnap.latest.label + '：X=' + f3(nextSnap.latest.x) + '  Y=' + f3(nextSnap.latest.y);
+        draw();
+      },
+      redraw: draw,
+      destroy() { if (ro) ro.disconnect(); }
     };
   }
 

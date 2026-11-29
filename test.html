@@ -647,6 +647,19 @@
     const snap = tr.snapshot();
     return snap.points.length === 4 && snap.points.some(p => p.label === 'P1' && p.y === 3) && snap.points.some(p => p.label === '足1' && p.y === 0);
   });
+  test('FxCoordGraph：縦横比が常に 1:1（X=10m と Y=10m の SVG 長さが一致）', true, () => {
+    const tr = FxCoordGraph.createTracker('HOUSYA');
+    const vars = { U: 0, V: 0, A: 10, B: 0, O: 1, X: 0, Y: 10, L: 10 };
+    tr.onInput({ prog: 'HOUSYA', label: 'OY', target: 'V' }, 0, vars);
+    tr.onInput({ prog: 'HOUSYA', label: 'BY', target: 'B' }, 0, vars);
+    tr.onPause({ prog: 'HOUSYA' }, vars, [{ text: 'Y', value: false }]);
+    const svg = FxCoordGraph.renderSvg(tr.snapshot(), { width: 520, height: 260 });
+    const ms = [...svg.matchAll(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)" stroke="#1b5e20"/g)];
+    const ds = [...svg.matchAll(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)" stroke="#2563eb"/g)];
+    if (!ms.length || !ds.length) return false;
+    const len = m => Math.hypot(Number(m[3]) - Number(m[1]), Number(m[4]) - Number(m[2]));
+    return Math.abs(len(ms[0]) - len(ds[0])) < 0.3 && svg.includes('preserveAspectRatio="xMidYMid meet"');
+  });
   }
 
   // ---- 表示 ----
