@@ -44,6 +44,11 @@
       _seq: 0,
       _stId: null,
       _bsId: null,
+      _in: {},
+      _oxVar: null,
+      _oyVar: null,
+      _bxVar: null,
+      _byVar: null,
       _trvChain: [],
       _polyPts: [],
       _tmpX: null,
@@ -53,6 +58,7 @@
     };
 
     const byId = id => state.points.find(p => p.id === id);
+    const distPts = (a, b) => (a && b) ? Math.hypot(b.x - a.x, b.y - a.y) : null;
     function upsert(id, label, x, y, role) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
       let p = byId(id);
@@ -75,6 +81,11 @@
       }
       return '';
     }
+    function currentStation(vars) {
+      const ox = state._oxVar ? num(vars[state._oxVar]) : (num(state._in.OX) !== null ? num(state._in.OX) : num(vars.U));
+      const oy = state._oyVar ? num(vars[state._oyVar]) : (num(state._in.OY) !== null ? num(state._in.OY) : num(vars.V));
+      return { ox, oy };
+    }
 
     function onInput(ev, val, vars) {
       const pName = String((ev && ev.prog) || mainProg).toUpperCase();
@@ -83,24 +94,37 @@
       state._lastLabel = lbl;
       const v = num(val);
 
+      // どのプログラムでも OX/OY・BX/BY は実際に入力された値と代入先変数をそのまま使う（U,V 版と C,D 版の両対応）
+      if (lbl === 'OX') { state._in.OX = v; if (tgt) state._oxVar = tgt; return; }
+      if (lbl === 'OY') {
+        state._in.OY = v; if (tgt) state._oyVar = tgt;
+        const ox = state._in.OX !== undefined ? state._in.OX : (state._oxVar ? num(vars[state._oxVar]) : num(vars.U));
+        if (ox !== null && v !== null) {
+          const st = upsert('st0', 'O', ox, v, 'station');
+          state._stId = st.id;
+          if (state._bsId) addLine(state._stId, state._bsId, 'dash', 'BS');
+          if ((pName === 'TRV' || pName === 'KAIHOU') && !state._trvChain.length) state._trvChain.push(st.id);
+        }
+        return;
+      }
+      if (lbl === 'BX') { state._in.BX = v; if (tgt) state._bxVar = tgt; return; }
+      if (lbl === 'BY') {
+        state._in.BY = v; if (tgt) state._byVar = tgt;
+        const bx = state._in.BX !== undefined ? state._in.BX : (state._bxVar ? num(vars[state._bxVar]) : num(vars.A));
+        if (bx !== null && v !== null) {
+          const bs = upsert('bs0', 'BS', bx, v, 'known');
+          state._bsId = bs.id;
+          if (state._stId) addLine(state._stId, state._bsId, 'dash', 'BS');
+        }
+        return;
+      }
+
       if (pName === 'HOUSYA' || pName === 'SOKUSET' || pName === 'TRV') {
-        if (lbl === 'OY' || (tgt === 'V' && lbl.includes('Y'))) {
-          const ux = num(vars.U), vy = num(vars.V);
-          if (ux !== null && vy !== null) {
-            const st = upsert('st0', 'O', ux, vy, 'station');
-            state._stId = st.id;
-            if (state._bsId) addLine(state._stId, state._bsId, 'dash', 'BS');
-            if (pName === 'TRV' && !state._trvChain.length) state._trvChain.push(st.id);
-          }
-        } else if (lbl === 'BY' || (tgt === 'B' && lbl.includes('Y'))) {
-          const ax = num(vars.A), by = num(vars.B);
-          if (ax !== null && by !== null) {
-            const bs = upsert('bs0', 'BS', ax, by, 'known');
-            state._bsId = bs.id;
-            if (state._stId) addLine(state._stId, state._bsId, 'dash', 'BS');
-          }
+        if (pName === 'SOKUSET' && lbl === 'PX') {
+          state._in.PX = v;
         } else if (pName === 'SOKUSET' && (lbl === 'PY' || tgt === 'Y')) {
-          const px = num(vars.X), py = num(vars.Y);
+          const px = state._in.PX !== undefined ? state._in.PX : num(vars.X);
+          const py = v !== null ? v : num(vars.Y);
           if (px !== null && py !== null) {
             const id = 'p' + (++state._seq);
             upsert(id, 'P' + state._seq, px, py, 'target');
@@ -108,28 +132,41 @@
           }
         }
       } else if (pName === 'GYAKU') {
-        if (lbl === 'Y1') {
-          upsert('p1', 'P1', num(vars.U), num(vars.V), 'station');
-        } else if (lbl === 'Y2') {
-          upsert('p1', 'P1', num(vars.U), num(vars.V), 'station');
-          upsert('p2', 'P2', num(vars.P), num(vars.Q), 'target');
+        if (lbl === 'X1') state._in.X1 = v;
+        else if (lbl === 'Y1') {
+          const x1 = state._in.X1 !== undefined ? state._in.X1 : num(vars.U);
+          upsert('p1', 'P1', x1, v !== null ? v : num(vars.V), 'station');
+        } else if (lbl === 'X2') state._in.X2 = v;
+        else if (lbl === 'Y2') {
+          const x1 = state._in.X1 !== undefined ? state._in.X1 : num(vars.U);
+          const y1 = num(vars.V);
+          const x2 = state._in.X2 !== undefined ? state._in.X2 : num(vars.P);
+          const y2 = v !== null ? v : num(vars.Q);
+          if (!byId('p1')) upsert('p1', 'P1', x1, y1, 'station');
+          upsert('p2', 'P2', x2, y2, 'target');
           addLine('p1', 'p2', 'solid', '');
         }
       } else if (pName === 'KOUSAT') {
-        if (lbl === 'Y1') upsert('k1', 'P1', num(vars.E), num(vars.F), 'known');
+        if (lbl === 'X1') state._in.X1 = v;
+        else if (lbl === 'Y1') upsert('k1', 'P1', state._in.X1 !== undefined ? state._in.X1 : num(vars.E), v !== null ? v : num(vars.F), 'known');
+        else if (lbl === 'X2') state._in.X2 = v;
         else if (lbl === 'Y2') {
-          upsert('k2', 'P2', num(vars.G), num(vars.H), 'known');
+          upsert('k2', 'P2', state._in.X2 !== undefined ? state._in.X2 : num(vars.G), v !== null ? v : num(vars.H), 'known');
           addLine('k1', 'k2', 'base', 'L1');
-        } else if (lbl === 'Y3') upsert('k3', 'P3', num(vars.P), num(vars.Q), 'known');
+        } else if (lbl === 'X3') state._in.X3 = v;
+        else if (lbl === 'Y3') upsert('k3', 'P3', state._in.X3 !== undefined ? state._in.X3 : num(vars.P), v !== null ? v : num(vars.Q), 'known');
+        else if (lbl === 'X4') state._in.X4 = v;
         else if (lbl === 'Y4') {
-          upsert('k4', 'P4', num(vars.R), num(vars.S), 'known');
+          upsert('k4', 'P4', state._in.X4 !== undefined ? state._in.X4 : num(vars.R), v !== null ? v : num(vars.S), 'known');
           addLine('k3', 'k4', 'base', 'L2');
         }
       } else if (pName === 'SUISEN') {
-        if (lbl === 'Y1') upsert('b1', 'P1', num(vars.U), num(vars.V), 'station');
+        if (lbl === 'X1') state._in.X1 = v;
+        else if (lbl === 'Y1') upsert('b1', 'P1', state._in.X1 !== undefined ? state._in.X1 : num(vars.U), v !== null ? v : num(vars.V), 'station');
+        else if (lbl === 'X2') state._in.X2 = v;
         else if (lbl === 'Y2') {
-          upsert('b1', 'P1', num(vars.U), num(vars.V), 'station');
-          upsert('b2', 'P2', num(vars.P), num(vars.Q), 'known');
+          if (!byId('b1')) upsert('b1', 'P1', num(vars.U), num(vars.V), 'station');
+          upsert('b2', 'P2', state._in.X2 !== undefined ? state._in.X2 : num(vars.P), v !== null ? v : num(vars.Q), 'known');
           addLine('b1', 'b2', 'base', '基準線');
         } else if (lbl === 'PX') {
           state._suisenPx = v;
@@ -143,14 +180,20 @@
       } else if (pName === 'MENSEK') {
         if (lbl === 'TEN-SU') {
           state.points = []; state.lines = []; state.polygons = []; state._polyPts = []; state._seq = 0; state.note = '';
+        } else if (lbl === 'X1') {
+          state._in.X1 = v;
         } else if (lbl === 'Y1') {
-          const x = num(vars.E), y = num(vars.F);
+          const x = state._in.X1 !== undefined ? state._in.X1 : num(vars.E);
+          const y = v !== null ? v : num(vars.F);
           if (x !== null && y !== null) {
             state._polyPts = [{ x, y }];
             upsert('v1', '1', x, y, 'vertex');
           }
+        } else if (lbl === 'PX') {
+          state._in.PX = v;
         } else if (lbl === 'PY') {
-          const x = num(vars.P), y = num(vars.Q);
+          const x = state._in.PX !== undefined ? state._in.PX : num(vars.P);
+          const y = v !== null ? v : num(vars.Q);
           if (x !== null && y !== null) {
             const idx = state._polyPts.length + 1;
             state._polyPts.push({ x, y });
@@ -160,32 +203,25 @@
             if (state._polyPts.length >= 3) state.polygons = [state._polyPts.slice()];
           }
         }
-      } else if (pName === 'KAIHOU' || pName === 'SUB1') {
-        if (lbl === 'BY') upsert('bs0', 'BS', num(vars.A), num(vars.B), 'known');
-        else if (lbl === 'OY') {
-          upsert('st0', 'O', num(vars.C), num(vars.D), 'station');
-          state._stId = 'st0';
-          if (byId('bs0')) addLine('st0', 'bs0', 'dash', 'BS');
-        }
       } else if (pName === 'TYOKUSEN') {
-        if (lbl === 'IP-Y') upsert('ip', 'IP', num(vars.T), num(vars.S), 'station');
+        if (lbl === 'IP-Y') upsert('ip', 'IP', num(vars.T), v !== null ? v : num(vars.S), 'station');
         else if (lbl === 'Y') {
-          upsert('p1', 'P', num(vars.X), num(vars.Y), 'target');
+          upsert('p1', 'P', num(vars.X), v !== null ? v : num(vars.Y), 'target');
           if (byId('ip')) addLine('ip', 'p1', 'solid', '');
         }
       } else if (pName === 'KYOKUSEN') {
-        if (lbl === 'TYUUSIN-Y') upsert('c0', '中心', num(vars.V), num(vars.W), 'station');
+        if (lbl === 'TYUUSIN-Y') upsert('c0', '中心', num(vars.V), v !== null ? v : num(vars.W), 'station');
         else if (lbl === 'FY') {
-          upsert('p1', 'P', num(vars.X), num(vars.Y), 'target');
+          upsert('p1', 'P', num(vars.X), v !== null ? v : num(vars.Y), 'target');
           if (byId('c0')) addLine('c0', 'p1', 'dash', 'R');
         }
       } else if (pName === 'NINI') {
         if (lbl === 'KY') {
           const id = 'kn' + (++state._seq);
-          upsert(id, 'K' + state._seq, num(vars.P), num(vars.Q), 'known');
+          upsert(id, 'K' + state._seq, num(vars.P), v !== null ? v : num(vars.Q), 'known');
         } else if (lbl === 'PY') {
           const id = 'tp' + (++state._seq);
-          upsert(id, 'P' + state._seq, num(vars.X), num(vars.Y), 'target');
+          upsert(id, 'P' + state._seq, num(vars.X), v !== null ? v : num(vars.Y), 'target');
           if (byId('st0')) addLine('st0', id, 'solid', '');
         }
       }
@@ -196,41 +232,46 @@
       const lbl = lastResultLabel(results);
 
       if (pName === 'HOUSYA' && lbl === 'Y') {
-        const ux = num(vars.U), vy = num(vars.V), x = num(vars.X), y = num(vars.Y);
-        if (ux !== null && vy !== null && !byId('st0')) { upsert('st0', 'O', ux, vy, 'station'); state._stId = 'st0'; }
+        const { ox, oy } = currentStation(vars);
+        const x = num(vars.X), y = num(vars.Y);
+        if (ox !== null && oy !== null && !byId('st0')) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
         if (x !== null && y !== null) {
           const id = 'p' + (++state._seq);
-          upsert(id, 'P' + state._seq, x, y, 'target');
-          const d = num(vars.L);
+          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
+          const d = distPts(byId(state._stId), pt);
           if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'GYAKU' && lbl === 'HD') {
-        const d = num(vars.I);
-        upsert('p1', 'P1', num(vars.U), num(vars.V), 'station');
-        upsert('p2', 'P2', num(vars.P), num(vars.Q), 'target');
+        const p1 = byId('p1') || upsert('p1', 'P1', num(vars.U), num(vars.V), 'station');
+        const p2 = byId('p2') || upsert('p2', 'P2', num(vars.P), num(vars.Q), 'target');
+        const d = distPts(p1, p2);
         addLine('p1', 'p2', 'solid', d !== null ? f1(d) + 'm' : '');
         if (d !== null) state.note = 'HD ' + f3(d) + 'm';
       } else if (pName === 'HADI' && lbl === 'HD') {
-        const ux = num(vars.U), vy = num(vars.V), x = num(vars.X), y = num(vars.Y), d = num(vars.I);
-        if (ux !== null && vy !== null) { upsert('st0', 'O', ux, vy, 'station'); state._stId = 'st0'; }
+        const { ox, oy } = currentStation(vars);
+        const x = num(vars.X), y = num(vars.Y);
+        if (ox !== null && oy !== null) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
         if (x !== null && y !== null) {
           const existing = state.points.find(p => Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6);
           const id = existing ? existing.id : ('p' + (++state._seq));
-          if (!existing) upsert(id, 'P' + state._seq, x, y, 'target');
+          const pt = existing || upsert(id, 'P' + state._seq, x, y, 'target');
+          const d = distPts(byId(state._stId), pt);
           if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
-      } else if (pName === 'TRV' && lbl === 'FY') {
-        const ux = num(vars.U), vy = num(vars.V), x = num(vars.X), y = num(vars.Y), d = num(vars.L);
+      } else if ((pName === 'TRV' || pName === 'KAIHOU') && lbl === 'FY') {
+        const { ox, oy } = currentStation(vars);
+        const x = num(vars.X), y = num(vars.Y);
         // 現在の器械点が直前の求点と同じならその点から線をつなぐ（開放トラバース連動）
         let fromId = state._stId;
-        if (ux !== null && vy !== null) {
-          const match = state.points.find(p => Math.abs(p.x - ux) < 1e-6 && Math.abs(p.y - vy) < 1e-6);
+        if (ox !== null && oy !== null) {
+          const match = state.points.find(p => Math.abs(p.x - ox) < 1e-6 && Math.abs(p.y - oy) < 1e-6);
           if (match) { match.role = 'station'; fromId = match.id; state._stId = match.id; }
-          else { const st = upsert('st' + state._seq, 'O', ux, vy, 'station'); fromId = st.id; state._stId = st.id; }
+          else { const st = upsert('st' + state._seq, 'O', ox, oy, 'station'); fromId = st.id; state._stId = st.id; }
         }
         if (x !== null && y !== null) {
           const id = 'p' + (++state._seq);
-          upsert(id, 'P' + state._seq, x, y, 'target');
+          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
+          const d = distPts(byId(fromId), pt);
           if (fromId) addLine(fromId, id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'KOUSAT' && lbl === 'KY') {
@@ -270,13 +311,15 @@
         }
         const area = Math.abs(num(vars.S) || 0) / 2, perim = num(vars.L) || 0;
         state.note = '面積 ' + f3(area) + '㎡ / 周長 ' + f3(perim) + 'm';
-      } else if ((pName === 'KAIHOU' && lbl === 'FY') || (pName === 'KANSOKU' && lbl === 'Y')) {
+      } else if (pName === 'KANSOKU' && lbl === 'Y') {
+        const { ox, oy } = currentStation(vars);
         const x = num(vars.X), y = num(vars.Y);
-        if (pName === 'KANSOKU' && !byId('st0')) { upsert('st0', 'O', num(vars.U), num(vars.V), 'station'); state._stId = 'st0'; }
+        if (!byId('st0') && ox !== null && oy !== null) { upsert('st0', 'O', ox, oy, 'station'); state._stId = 'st0'; }
         if (x !== null && y !== null) {
           const id = 'p' + (++state._seq);
-          upsert(id, 'P' + state._seq, x, y, 'target');
-          if (state._stId) addLine(state._stId, id, 'solid', '');
+          const pt = upsert(id, 'P' + state._seq, x, y, 'target');
+          const d = distPts(byId(state._stId), pt);
+          if (state._stId) addLine(state._stId, id, 'solid', d !== null ? f1(d) + 'm' : '');
         }
       } else if (pName === 'NINI' && lbl === 'OY') {
         upsert('st0', 'O', num(vars.U), num(vars.V), 'station');

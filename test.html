@@ -660,6 +660,22 @@
     const len = m => Math.hypot(Number(m[3]) - Number(m[1]), Number(m[4]) - Number(m[2]));
     return Math.abs(len(ms[0]) - len(ds[0])) < 0.3 && svg.includes('preserveAspectRatio="xMidYMid meet"');
   });
+  test('FxCoordGraph：手持ち TRV（OX=C, OY=D・旧値 U,V,L 残存）でも O=(0,0) BS=(10,0) 距離45.00m が正確に描かれる', true, () => {
+    const tr = FxCoordGraph.createTracker('TRV');
+    // 以前の計算の残り値が U, V, L に残っている状態を再現
+    const vars = { A: 10, B: 0, C: 0, D: 0, U: -1, V: 7, L: 31.51, X: 44.993, Y: -0.785 };
+    tr.onInput({ prog: 'TRV', label: 'BX', target: 'A' }, 10, vars);
+    tr.onInput({ prog: 'TRV', label: 'BY', target: 'B' }, 0, vars);
+    tr.onInput({ prog: 'TRV', label: 'OX', target: 'C' }, 0, vars);
+    tr.onInput({ prog: 'TRV', label: 'OY', target: 'D' }, 0, vars);
+    tr.onPause({ prog: 'TRV' }, vars, [{ text: '-FY-', value: false }, { text: '-0.785', value: true }]);
+    const snap = tr.snapshot();
+    const o = snap.points.find(p => p.label === 'O');
+    const bs = snap.points.find(p => p.label === 'BS');
+    const p1 = snap.points.find(p => p.label === 'P1');
+    const ray = snap.lines.find(l => l.style === 'solid');
+    return o && o.x === 0 && o.y === 0 && bs && bs.x === 10 && bs.y === 0 && p1 && Math.abs(p1.x - 44.993) < 1e-3 && ray && ray.label === '45.00m';
+  });
   }
 
   // ---- 表示 ----
