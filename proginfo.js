@@ -83,8 +83,89 @@
       usage: ['TYUUSIN-X-・TYUUSIN-Y-：曲線の中心の座標', '-FX-・-FY-：KAIHOU で出た点がそのまま出るので EXE', '-R-：半径（右曲線は＋、左曲線は−）', 'MIGI（右）か HIDARI（左）と、ずれ（m）が出る'],
       vars: { V: '曲線の中心の X', W: '曲線の中心の Y', X: '測った点の X（KAIHOU の答え）', Y: '測った点の Y（KAIHOU の答え）', R: '半径（右曲線＋・左曲線−）', I: '中心から測った点までの距離（Pol が入れる）', N: 'ずれ（m・右が＋）' },
       help: ['点が曲線の範囲（BC〜EC）の外でも計算する']
+    },
+    // ---- 座標測量 連動サブプログラム一式（実機 .ccl 完全対応） ----
+    ZAHYO: {
+      name: '座標測量メニュー（統合入口）',
+      summary: '放射・逆計算・測設・開放トラバース・交点・垂線幅杭・座標面積を番号で呼び出す',
+      usage: ['1:HOUSYA（放射計算）', '2:GYAKU（逆計算：距離・方向角・勾配）', '3:SOKUSET（測設：器械点・後視点から測点へ）', '4:TRV（開放トラバース・放射）', '5:KOUSAT（2直線の交点計算）', '6:SUISEN（垂線・離れ・幅杭座標）', '7:MENSEK（座標面積・周長）'],
+      vars: { O: '実行する測量メニュー番号（1〜7）' },
+      help: ['共通の変数規約（U,V=器械点・A,B=後視点・W=0方向角・X,Y=求点）で各プログラムが連動する', '実機へ送るときは先頭が \' のコメント行は自動で除かれる（エラーにならない）']
+    },
+    HOKO: {
+      name: '方向角と距離（SUB）',
+      summary: '始点 U,V から終点 P,Q への方向角 W（0〜360°）と水平距離 I を求める共通 SUB',
+      usage: ['自分では動かさない。HOUSYA・GYAKU・SOKUSET・TRV・SUISEN から Prog "HOKO" で呼ぶ'],
+      vars: { U: '始点の X', V: '始点の Y', P: '終点の X', Q: '終点の Y', W: '方向角（0〜360°）', I: '水平距離（Pol が入れる）', J: '方向角（Pol 作業用）' },
+      help: ['Pol(P-U,Q-V) の角度 J が負のときは +360 して 0〜360° の方向角 W に整える']
+    },
+    HOUSYA: {
+      name: '放射計算（方向角・後視点）',
+      summary: '器械点から方向角または後視点基準の水平角と距離で、新点座標 X・Y を連続計算',
+      usage: ['OX・OY：器械点（基準点）の座標（前回と同じなら EXE）', 'HOKO=0 BS=1：方向角を直接入れるなら 0、後視点 BX・BY から出すなら 1', 'BS=1 のときは BX・BY を入れると HOKO が基準方向角を計算', 'HA（水平角）・HD（水平距離）を入れるたびに OBXY で X・Y が出る'],
+      vars: { U: '器械点（基準点）の X', V: '器械点（基準点）の Y', O: '基準の選び方（0=方向角／1=後視点）', A: '後視点の X', B: '後視点の Y', W: '基準方向角（0〜360°）', H: '水平角（後視点を 0）', L: '水平距離', X: '求点の X', Y: '求点の Y' },
+      help: ['SUB の HOKO・OBXY と連動する', '求めた X・Y はそのまま残るので、続けて SUISEN や SOKUSET へ引き継げる']
+    },
+    GYAKU: {
+      name: '逆計算（方向角・距離・勾配）',
+      summary: '2 点の座標から方向角（度分秒）と水平距離を求め、必要なら高低差・斜距離・勾配も算出',
+      usage: ['X1・Y1：始点の座標、X2・Y2：終点の座標を入れる', 'HOKO（方向角）と HD（水平距離）が出る', 'Z 1/0：高低差と勾配も出すなら 1、不要なら 0', 'Z=1 のときは Z1・Z2 を入れると DZ（高低差）・SD（斜距離）・KOUBAI%（勾配%）が出る'],
+      vars: { U: '始点の X', V: '始点の Y', P: '終点の X', Q: '終点の Y', W: '始点→終点の方向角', I: '水平距離', O: '高低差・勾配を計算（1=する／0=しない）', R: '始点の標高 Z1', S: '終点の標高 Z2', T: '高低差（Z2−Z1）' },
+      help: ['SUB の HOKO と連動する', '計算後も U,V（始点）と W（方向角）が残るので、そのまま放射や測設へ連動できる']
+    },
+    SOKUSET: {
+      name: '測設計算（器械点・後視点）',
+      summary: '器械点と後視点から 0 方向を決め、測点座標ごとに合わせる水平角 HA と距離 HD を出す',
+      usage: ['OX・OY：器械点の座標、BX・BY：後視点の座標（前回と同じなら EXE）', 'HOKO で 0 方向角 W を自動計算', 'PX・PY に測点座標を入れるたびに HADI が HA（水平角）・HD（水平距離）を出す'],
+      vars: { U: '器械点の X', V: '器械点の Y', A: '後視点の X', B: '後視点の Y', W: '器械の 0 方向角（HOKO が計算）', X: '測点の X', Y: '測点の Y', K: '合わせる水平角', I: '水平距離' },
+      help: ['SUB の HOKO・HADI と連動する', '直前に KOUSAT や SUISEN で求めた X・Y が初期値に出るので、そのまま EXE で測設できる']
+    },
+    TRV: {
+      name: '開放トラバース・放射',
+      summary: '後視点と器械点から測点座標 FX・FY を出し、0 で機械を進めて連続トラバース測量',
+      usage: ['BX・BY：後視点、OX・OY：器械点の座標（前回と同じなら EXE）', 'HA（水平角）・HD（水平距離）を入れると OBXY で FX・FY が出る', 'KAIHOU=0 HOUSYA=1：0 で後視点←器械点・器械点←求点に進め、1 で同じ器械点のまま続ける'],
+      vars: { A: '後視点の X', B: '後視点の Y', U: '器械点の X', V: '器械点の Y', W: '後視方向角（HOKO が計算）', H: '水平角（後視点を 0）', L: '水平距離', X: '求点の X', Y: '求点の Y', O: '0=開放（機械を進める）／1=放射（そのまま）' },
+      help: ['SUB の HOKO・OBXY と連動する', '進んだあとの U,V,A,B,W,X,Y がすべて更新されるので、他の座標プログラムへそのまま引き継げる']
+    },
+    KOUSAT: {
+      name: '交点計算（4点／2点2方向）',
+      summary: '2 直線の交点座標 KX・KY を求め、そのまま器械点から測設（HADI）へ連動できる',
+      usage: ['4PT=1 2PT+ANG=2：4点の座標で決めるなら 1、2点と2つの方向角なら 2', '直線1の X1・Y1 と（X2・Y2 または方向角 HOKO1）を入れる', '直線2の X3・Y3 と（X4・Y4 または方向角 HOKO2）を入れる', '交点 KX・KY が出る（平行なら HEIKOU）', 'SOKUSET 1/0：1 を選ぶと現在の器械点 U,V,W から交点への HA・HD を HADI で出す'],
+      vars: { O: '入力方式（1=4点既知／2=2点と2方向角）', E: '直線1の点1 X', F: '直線1の点1 Y', G: '直線1の点2 X', H: '直線1の点2 Y', M: '直線1の方向角', P: '直線2の点3 X', Q: '直線2の点3 Y', R: '直線2の点4 X', S: '直線2の点4 Y', N: '直線2の方向角', D: '平行判定（sin(N−M)）', T: '点1から交点までの距離', X: '交点の X', Y: '交点の Y' },
+      help: ['器械点の変数 U,V,W を書き換えないので、交点を求めた直後にそのまま HADI で測設できる']
+    },
+    SUISEN: {
+      name: '垂線・離れ・幅杭計算',
+      summary: '基準線に対する測点の追加距離・左右離れ・垂線の足、または距離と離れから幅杭座標を算出',
+      usage: ['X1・Y1：基準線の始点、X2・Y2：終点を入れる（HOKO で方向角 W を算出）', 'SUISEN=1 HABA=2：測点の離れと垂線の足なら 1、幅杭（オフセット座標）なら 2', '1 のとき：PX・PY を入れると DIST（追加距離）・MIGI/HIDARI（離れ）・AX/AY（垂線の足）が出る', '2 のとき：DIST（始点からの距離）・OFF（右＋・左−の離れ）を入れると幅杭の X・Y が出る'],
+      vars: { U: '基準線の始点 X', V: '基準線の始点 Y', P: '基準線の終点 X', Q: '基準線の終点 Y', W: '基準線の方向角（HOKO が計算）', O: 'モード（1=垂線・離れ／2=幅杭座標）', X: '測点／算出点の X', Y: '測点／算出点の Y', D: '始点からの追加距離', N: '基準線からの左右離れ（右＋・左−）', E: '線上の仮座標 X', F: '線上の仮座標 Y' },
+      help: ['SUB の HOKO と連動する', '算出した垂線の足・幅杭座標は X,Y に残る']
+    },
+    MENSEK: {
+      name: '座標面積・周長（任意多角形）',
+      summary: '3 点以上の座標を順に入力し、倍面積法で多角形の面積（㎡）と周長（m）を求める',
+      usage: ['TEN-SU：頂点の数（3 以上）を入れる', 'X1・Y1 から順に多角形の頂点座標を時計回りまたは反時計回りに入れる', '最後に AREA(M2)（面積 ㎡）と SHUCHO(M)（周長 m）が出る'],
+      vars: { N: '頂点の数（3以上）', E: '1点目の X', F: '1点目の Y', P: '次の点の X', Q: '次の点の Y', A: '直前の点の X', B: '直前の点の Y', K: '何点目か', S: '倍面積の合計', L: '周長の合計' },
+      help: ['配列変数 Z[ ] を使わないので、実機 fx-5800P へ .ccl でそのまま転送できる']
     }
   };
+  // 座標測量 連動サブプログラム一式（本文のみ。surveyPack() で日本語 ' コメントを自動付与）
+  const SURVEY_BODIES = [
+    ['ZAHYO', 'Deg:Fix 3\n"1:HOUSYA 2:GYAKU"\n"3:SOKUSET 4:TRV"\n"5:KOUSAT 6:SUISEN"\n"7:MENSEK"?→O\nIf O=1:Then Prog "HOUSYA":IfEnd\nIf O=2:Then Prog "GYAKU":IfEnd\nIf O=3:Then Prog "SOKUSET":IfEnd\nIf O=4:Then Prog "TRV":IfEnd\nIf O=5:Then Prog "KOUSAT":IfEnd\nIf O=6:Then Prog "SUISEN":IfEnd\nIf O=7:Then Prog "MENSEK":IfEnd'],
+    ['HOKO', 'Pol(P-U,Q-V)\nJ→W\nIf W<0:Then W+360→W:IfEnd'],
+    ['OBXY', 'Rec(L,W+H):U+I→X:V+J→Y'],
+    ['HADI', 'Pol(X-U,Y-V)\nJ-W→K\nIf K<0:Then K+360→K:IfEnd\nIf K≥360:Then K-360→K:IfEnd\n"HA":K▸DMS◢\n"HD":I◢'],
+    ['HOUSYA', 'Deg:Fix 3\n"OX"?U:"OY"?V\n"HOKO=0 BS=1"?→O\nIf O=1:Then "BX"?A:"BY"?B:A→P:B→Q:Prog "HOKO"\nElse "HOKO"?W:IfEnd\nLbl 1\nIf O=1:Then "HA"?H:Else 0→H:IfEnd\n"HD"?L\nProg "OBXY"\n"X":X◢\n"Y":Y◢\nIf O=0:Then "HOKO"?W:IfEnd\nGoto 1'],
+    ['GYAKU', 'Deg:Fix 3\n"X1"?U:"Y1"?V\n"X2"?P:"Y2"?Q\nProg "HOKO"\n"HOKO":W▸DMS◢\n"HD":I◢\n"Z 1/0"?→O\nIf O=1:Then "Z1"?R:"Z2"?S:S-R→T:"DZ":T◢"SD":√(I²+T²)◢If I≠0:Then "KOUBAI%":T÷I×100◢IfEnd:IfEnd'],
+    ['SOKUSET', 'Deg:Fix 3\n"OX"?U:"OY"?V\n"BX"?A:"BY"?B\nA→P:B→Q:Prog "HOKO"\nLbl 1\n"PX"?X:"PY"?Y\nProg "HADI"\nGoto 1'],
+    ['TRV', 'Deg:Fix 3\n"BX"?A:"BY"?B\n"OX"?U:"OY"?V\nLbl 1\nA→P:B→Q:Prog "HOKO"\n"HA"?H:"HD"?L\nProg "OBXY"\n"FX":X◢\n"FY":Y◢\n"KAIHOU=0 HOUSYA=1"?→O\nIf O=0:Then U→A:V→B:X→U:Y→V:IfEnd\nGoto 1'],
+    ['KOUSAT', 'Deg:Fix 3\n"4PT=1 2PT+ANG=2"?→O\n"X1"?E:"Y1"?F\nIf O=1:Then "X2"?G:"Y2"?H:Pol(G-E,H-F):J→M:Else "HOKO1"?M:IfEnd\n"X3"?P:"Y3"?Q\nIf O=1:Then "X4"?R:"Y4"?S:Pol(R-P,S-Q):J→N:Else "HOKO2"?N:IfEnd\nsin(N-M)→D\nIf Abs(D)<1ᴇ-9:Then "HEIKOU":Stop:IfEnd\n((P-E)×sin(N)-(Q-F)×cos(N))÷D→T\nE+T×cos(M)→X:F+T×sin(M)→Y\n"KX":X◢\n"KY":Y◢\n"SOKUSET 1/0"?→O\nIf O=1:Then Prog "HADI":IfEnd'],
+    ['SUISEN', 'Deg:Fix 3\n"X1"?U:"Y1"?V\n"X2"?P:"Y2"?Q\nProg "HOKO"\n"SUISEN=1 HABA=2"?→O\nLbl 1\nIf O=1:Then "PX"?X:"PY"?Y:Pol(X-U,Y-V):I×cos(J-W)→D:I×sin(J-W)→N:"DIST":D◢If N<0:Then "HIDARI":Abs(N)◢Else "MIGI":N◢IfEnd:Rec(D,W):U+I→X:V+J→Y:"AX":X◢"AY":Y◢\nElse "DIST"?D:"OFF R+ L-"?N:Rec(D,W):U+I→E:V+J→F:Rec(N,W+90):E+I→X:F+J→Y:"X":X◢"Y":Y◢IfEnd\nGoto 1'],
+    ['MENSEK', 'Deg:Fix 3\n"TEN-SU"?→N\nIf N<3:Then "3TEN IJOU":Stop:IfEnd\n0→S:0→L\n"X1"?→E:"Y1"?→F\nE→A:F→B\nFor 2→K To N\n"PX"?→P:"PY"?→Q\nS+(A×Q-B×P)→S\nPol(P-A,Q-B):L+I→L\nP→A:Q→B\nNext\nS+(A×F-B×E)→S\nPol(E-A,F-B):L+I→L\n"AREA(M2)":Abs(S)÷2◢\n"SHUCHO(M)":L◢']
+  ];
+  function surveyPack() {
+    return SURVEY_BODIES.map(([name, body]) => ({ name, mode: 'COMP', source: attach(name, body) }));
+  }
   // 手持ちのプログラムの元の中身（電卓から吸い出したもの）。中身が同じときだけ説明を付ける
   const KNOWN = {
     KAIHOU: 'Fix 3:Prog "SUB1":\n"KYORI"?G:"KAKUDO"?H\nRec(G,H+J)+C→X\n"-FX-":X◢J+D→Y\n"-FY-":Y◢"KAIHOU⇒0"\n"HOUSYA⇒1"\n?→K:K=0⇒Prog "SUB2"\nNorm 2',
@@ -146,6 +227,7 @@
   // 比べる元：手持ちの元（KNOWN）と、アプリが作る実機用の一式（sokusetsu.js・senkei.js が読み込まれているとき）
   function refs() {
     const r = Object.assign({}, KNOWN);
+    for (const [name, body] of SURVEY_BODIES) r[name] = body;
     try { for (const p of (root.FxSokusetsu ? root.FxSokusetsu.calcPrograms() : [])) r[p.name] = p.source; } catch (e) { /* 一式が作れなくても手持ちの分は使う */ }
     try { for (const p of (root.FxSenkei ? root.FxSenkei.calcCurvePrograms() : [])) r[p.name] = p.source; } catch (e) { /* 同上 */ }
     return r;
@@ -209,5 +291,5 @@
     if (r.skipped.length) t.push('付けなかった：' + r.skipped.map(x => x.name).join('・') + '（中身が元と違う）');
     return t.join('　');
   }
-  root.FxProgInfo = { INFO, KNOWN, attach, addToKnown, lines, fromGuide, isReadme, tidy, report };
+  root.FxProgInfo = { INFO, KNOWN, SURVEY_BODIES, surveyPack, attach, addToKnown, lines, fromGuide, isReadme, tidy, report };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

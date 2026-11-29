@@ -520,6 +520,85 @@
     const r = MD.calcREG([{ x: 1, y: 3 }, { x: 2, y: 5 }, { x: 3, y: 7 }], 'lin');
     return r.A.toFixed(2) + '|' + r.B.toFixed(2) + '|' + r.r.toFixed(2) + '|' + r.predictY(5).toFixed(2);
   });
+
+  // ---- 座標測量 連動サブプログラム一式（11本：実機 .ccl 完全対応＋日本語コメント） ----
+  const SP = FxProgInfo.surveyPack();
+  const runSP = (name, inputs, initVars) => {
+    const vars = { Ans: 0, __z: [], __dim: 0 };
+    for (const L of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') vars[L] = 0;
+    if (initVars) Object.assign(vars, initVars);
+    const shown = [], io = { print: t => shown.push(String(t).trim()), printValue: t => shown.push(String(t).trim()), locate() {}, cls() {} };
+    const g = FxBasic.run(SP.find(p => p.name === name), { vars, io, library: SP });
+    const inp = inputs.slice();
+    let r = g.next(), n = 0;
+    while (!r.done && n++ < 400) {
+      if (r.value.type === 'input') {
+        if (!inp.length) break;
+        r = g.next(inp.shift());
+      } else r = g.next();
+    }
+    return { vars, shown };
+  };
+  test('座標測量一式：11 本すべて .ccl 書き出しエラー 0（実機転送可能）', '11|0', () => {
+    const bad = [];
+    for (const p of SP) {
+      const c = CC.toCcl(p);
+      if (!c.ok || c.problems.length) bad.push(p.name + ':' + c.problems.map(x => x.msg).join(','));
+      FxBasic.check(p.source);
+    }
+    return SP.length + '|' + bad.length + (bad.length ? ' ' + bad.join(';') : '');
+  });
+  test('座標測量一式：全 11 本に日本語タイトル・説明・変数案内あり、.ccl には日本語が入らない', true, () => {
+    return SP.every(p => {
+      const md = FxBasic.meta(p.source);
+      const stripped = FxBasic.strip(p.source);
+      return md.title && md.summary && Object.keys(md.vars).length > 0 && !/[^\x00-\x7F×÷²³▸◢→⇒≠≤≥°√ᴇ−]/.test(stripped);
+    });
+  });
+  test('HOUSYA（方向角モード＋OBXY連動）：(100,200) 90° 10m → (100,210)', '100.000|210.000', () => {
+    const r = runSP('HOUSYA', ['100', '200', '0', '90', '10']);
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('HOUSYA（後視点モード＋HOKO/OBXY連動）：(0,0) BS(10,0) 45° 10m → (7.071,7.071)', '7.071|7.071', () => {
+    const r = runSP('HOUSYA', ['0', '0', '1', '10', '0', '45', '10']);
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('GYAKU（HOKO連動＋高低差・勾配）：(0,0)→(3,4), Z 10→10.5', '5.000|0.500|10.000', () => {
+    const r = runSP('GYAKU', ['0', '0', '3', '4', '1', '10', '10.5']);
+    return r.vars.I.toFixed(3) + '|' + r.vars.T.toFixed(3) + '|' + (r.vars.T / r.vars.I * 100).toFixed(3);
+  });
+  test('SOKUSET（HOKO/HADI連動）：OX(0,0) BX(10,0) PX(0,10) → HA 90° HD 10', '90.000|10.000', () => {
+    const r = runSP('SOKUSET', ['0', '0', '10', '0', '0', '10']);
+    return r.vars.K.toFixed(3) + '|' + r.vars.I.toFixed(3);
+  });
+  test('TRV（開放トラバース2段＋HOKO/OBXY連動）：→ (14.142,14.142)', '14.142|14.142', () => {
+    const r = runSP('TRV', ['10', '0', '0', '0', '45', '10', '0', '180', '10', '1']);
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('KOUSAT（4点既知交点＋HADI測設連動）：交点 (5,0) → HA 0° HD 5', '5.000|0.000|0.000|5.000', () => {
+    const r = runSP('KOUSAT', ['1', '0', '0', '10', '0', '5', '-5', '5', '5', '1'], { U: 0, V: 0, W: 0 });
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3) + '|' + r.vars.K.toFixed(3) + '|' + r.vars.I.toFixed(3);
+  });
+  test('KOUSAT（2点2方向角交点）：(0,0) 0° と (10,10) 270° → (10,0)', '10.000|0.000', () => {
+    const r = runSP('KOUSAT', ['2', '0', '0', '0', '10', '10', '270', '0']);
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('SUISEN（垂線・離れ＋HOKO連動）：(0,0)→(10,0) に点(4,3) → DIST 4・右 3・足(4,0)', '4.000|3.000|4.000|0.000', () => {
+    const r = runSP('SUISEN', ['0', '0', '10', '0', '1', '4', '3']);
+    return r.vars.D.toFixed(3) + '|' + r.vars.N.toFixed(3) + '|' + r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('SUISEN（幅杭座標）：(0,0)→(10,0) で DIST 4・左 2m → (4,-2)', '4.000|-2.000', () => {
+    const r = runSP('SUISEN', ['0', '0', '10', '0', '2', '4', '-2']);
+    return r.vars.X.toFixed(3) + '|' + r.vars.Y.toFixed(3);
+  });
+  test('MENSEK（座標面積・周長）：3点 (0,0)(10,0)(0,6) → 30.000㎡・27.662m', '30.000|27.662', () => {
+    const r = runSP('MENSEK', ['3', '0', '0', '10', '0', '0', '6']);
+    return (Math.abs(r.vars.S) / 2).toFixed(3) + '|' + r.vars.L.toFixed(3);
+  });
+  test('ZAHYO（統合メニューから 7:MENSEK 呼出連動）', '30.000', () => {
+    const r = runSP('ZAHYO', ['7', '3', '0', '0', '10', '0', '0', '6']);
+    return (Math.abs(r.vars.S) / 2).toFixed(3);
+  });
   }
 
   // ---- 表示 ----

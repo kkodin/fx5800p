@@ -36,13 +36,40 @@
       catch { toast('端末に保存できません。BACKUP でファイルに保存してください'); }
     }, 150);
   }
+  // 旧初期サンプルの完全一致チェック用（1文字でも編集したものは絶対に消さない）
+  const OLD_SAMPLES = {
+    OCTAHEDRON: '"A"?→A\n2×√(3)×A²◢\n√(2)÷3×A^(3)',
+    ZAHYO: '"X0"?X:"Y0"?Y\n"HOKO"?H\n"L"?L\nRec(L,H)\nX+I→M:Y+J→N\n"X=":M◢\n"Y=":N',
+    SUM: '"N"?→N\n0→S\nFor 1→I To N\nS+I→S\nNext\n"SUM=":S',
+    MENSEKI: '"MENSEKI":S=A×B÷2'
+  };
   function samplePrograms() {
-    return [
-      { name: 'OCTAHEDRON', mode: 'COMP', source: '"A"?→A\n2×√(3)×A²◢\n√(2)÷3×A^(3)' },
-      { name: 'ZAHYO', mode: 'COMP', source: '"X0"?X:"Y0"?Y\n"HOKO"?H\n"L"?L\nRec(L,H)\nX+I→M:Y+J→N\n"X=":M◢\n"Y=":N' },
-      { name: 'SUM', mode: 'COMP', source: '"N"?→N\n0→S\nFor 1→I To N\nS+I→S\nNext\n"SUM=":S' },
-      { name: 'MENSEKI', mode: 'Formula', source: '"MENSEKI":S=A×B÷2' }
-    ];
+    if (window.FxProgInfo && FxProgInfo.surveyPack) return FxProgInfo.surveyPack();
+    return [];
+  }
+  function installSurveyPack(replaceUntouchedOld) {
+    if (!window.FxProgInfo || !FxProgInfo.surveyPack) return { added: 0, updated: 0, removed: 0 };
+    let added = 0, updated = 0, removed = 0;
+    if (replaceUntouchedOld) {
+      const before = S.programs.length;
+      S.programs = S.programs.filter(p => !(['OCTAHEDRON', 'SUM', 'MENSEKI'].includes(p.name) && p.source === OLD_SAMPLES[p.name]));
+      removed = before - S.programs.length;
+    }
+    for (const sp of FxProgInfo.surveyPack()) {
+      const idx = S.programs.findIndex(p => p.name === sp.name);
+      if (idx < 0) { S.programs.push(sp); added++; }
+      else if (replaceUntouchedOld && sp.name === 'ZAHYO' && S.programs[idx].source === OLD_SAMPLES.ZAHYO) {
+        S.programs[idx] = sp; updated++;
+      }
+    }
+    if (added || updated || removed) save();
+    return { added, updated, removed };
+  }
+  function migrateOldSamples() {
+    if (S.sampleMigratedV2) return;
+    S.sampleMigratedV2 = true;
+    installSurveyPack(true);
+    save();
   }
   // 以前の Pocket Calc（IndexedDB）に入れたプログラムを1回だけ引き継ぐ
   function migrateOld() {
@@ -1330,6 +1357,13 @@
       { label: 'IMPORT 読込 txt/ccl/cce', act: () => pickFile('prog') },
       { label: 'EXPORT txt書出', act: () => openProgList('EXPORT') },
       { label: 'CCL 電卓用に書出', act: () => openProgList('CCL') },
+      { label: 'SURVEY 座標測量一式を追加（11本）', desc: 'ZAHYO・放射・逆計算・測設・トラバース・交点・垂線幅杭・座標面積（実機対応）', act: () => {
+        const r = installSurveyPack(true);
+        toast(r.added || r.updated || r.removed
+          ? '座標測量一式を反映しました（追加 ' + r.added + '・更新 ' + r.updated + '・旧見本削除 ' + r.removed + '）'
+          : '座標測量一式はすべて入っています', 6000);
+        openProgList('RUN', 'ZAHYO');
+      } },
       { label: 'INFO 手持ちに説明を付ける', act: () => {
         // KAIHOU・SUB1・SUB2・KYOKUSEN・実機用の一式に、日本語の名前・使い方・変数の名前を付ける（中身が元と同じときだけ）。説明の .txt ごと取り込んだものは本文だけに直す
         if (!window.FxProgInfo) { toast('説明の部品を読めませんでした'); return; }
@@ -1811,7 +1845,7 @@
   function startDms(input) {
     if (!window.FxAngle) return null;
     const label = input.label.normalize('NFKC').toUpperCase().replace(/^[\s-]+|[\s-]+$/g, '');
-    const isAngle = /^(?:KAKUDO|KAKU(?:-[ABC])?|HA|VA|IA|AZ|AZIMUTH|ANGLE|HORIZONTAL ANGLE|VERTICAL ANGLE|HOUKOU|HOKO|THETA|Θ)$/.test(label)
+    const isAngle = /^(?:KAKUDO|KAKU(?:-[ABC])?|HA|VA|IA|AZ|AZIMUTH|ANGLE|HORIZONTAL ANGLE|VERTICAL ANGLE|HOUKOU\d*|HOKO\d*|THETA|Θ)$/.test(label)
       || /角度|水平角|鉛直角|天頂角|高度角|方向角|方位角|交角/.test(label)
       || ((!label || label === input.target) && /^(?:既知点の)?(?:水平角|鉛直角|方向角|方位角|交角|角度)/.test(runHint()));
     if (!isAngle) return null;
@@ -2602,6 +2636,7 @@
     }
     render();
     migrateOld();
+    migrateOldSamples();
     // PC エディターで直したプログラムを、開いている電卓にもすぐ反映する
     window.addEventListener('storage', e => {
       if (e.key !== STORE_KEY || !e.newValue) return;
