@@ -443,24 +443,36 @@
     return out.join('');
   }
 
-  // 拡大ビューア用：ズーム・パン付きマウント
+  // 拡大ビューア用：拡大・縮小・移動（ドラッグ／ボタン／ホイール／2本指ピンチ）付きマウント
   function mountInteractive(host, snap, opt) {
     opt = opt || {};
+    const doc = host.ownerDocument || document;
+    const win = doc.defaultView || window;
     let zoom = 1, panU = 0, panV = 0;
-    const wrap = document.createElement('div');
+    const wrap = doc.createElement('div');
     wrap.className = 'cg-zoom-wrap';
     wrap.innerHTML = '<div class="cg-zoom-tools">'
-      + '<button type="button" class="cg-zbtn" data-z="in">＋ 拡大</button>'
-      + '<button type="button" class="cg-zbtn" data-z="out">－ 縮小</button>'
-      + '<button type="button" class="cg-zbtn" data-z="fit">全体</button>'
+      + '<button type="button" class="cg-zbtn" data-z="in" title="拡大">＋ 拡大</button>'
+      + '<button type="button" class="cg-zbtn" data-z="out" title="縮小">－ 縮小</button>'
+      + '<button type="button" class="cg-zbtn" data-z="fit" title="全体表示に戻す">全体</button>'
+      + '<span class="cg-zsep" aria-hidden="true"></span>'
+      + '<button type="button" class="cg-zbtn cg-pan" data-pan="left" aria-label="左へ移動" title="左へ移動">◀</button>'
+      + '<button type="button" class="cg-zbtn cg-pan" data-pan="up" aria-label="上へ移動" title="上へ移動">▲</button>'
+      + '<button type="button" class="cg-zbtn cg-pan" data-pan="down" aria-label="下へ移動" title="下へ移動">▼</button>'
+      + '<button type="button" class="cg-zbtn cg-pan" data-pan="right" aria-label="右へ移動" title="右へ移動">▶</button>'
+      + '<span class="cg-zpct">100%</span>'
       + '<span class="cg-zinfo"></span>'
       + '</div>'
-      + '<div class="cg-zoom-stage"></div>';
+      + '<div class="cg-zoom-stage" title="ドラッグで移動・ホイールで拡大縮小"></div>';
     const stage = wrap.querySelector('.cg-zoom-stage');
     const info = wrap.querySelector('.cg-zinfo');
-    if (snap && snap.note) info.textContent = snap.note;
-    else if (snap && snap.latest) info.textContent = snap.latest.label + '：X=' + f3(snap.latest.x) + '  Y=' + f3(snap.latest.y);
-    else info.textContent = 'X=北↑  Y=東→';
+    const pct = wrap.querySelector('.cg-zpct');
+    function updateInfo(s) {
+      if (s && s.note) info.textContent = s.note;
+      else if (s && s.latest) info.textContent = s.latest.label + '：X=' + f3(s.latest.x) + '  Y=' + f3(s.latest.y);
+      else info.textContent = 'ドラッグで移動・ホイールで拡縮';
+    }
+    updateInfo(snap);
 
     let currentSnap = snap;
     function stageSize() {
@@ -470,35 +482,84 @@
         h: Math.max(200, Math.round(r.height || opt.height || 480))
       };
     }
+    function currentScale() {
+      const pts = (currentSnap && currentSnap.points) || [];
+      if (!pts.length) return 10;
+      const { w, h } = stageSize();
+      return computeMetrics(pts, Math.max(40, w - 56), Math.max(40, h - 46), zoom).scale;
+    }
     function draw() {
       const { w, h } = stageSize();
+      pct.textContent = Math.round(zoom * 100) + '%';
       stage.innerHTML = renderSvg(currentSnap, { width: w, height: h, zoom, panU, panV, dark: opt.dark !== false });
     }
-    wrap.querySelectorAll('.cg-zbtn').forEach(b => b.addEventListener('click', () => {
+    wrap.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => {
       const z = b.dataset.z;
       if (z === 'in') zoom = Math.min(20, zoom * 1.4);
       else if (z === 'out') zoom = Math.max(0.25, zoom / 1.4);
       else { zoom = 1; panU = 0; panV = 0; }
       draw();
     }));
+    wrap.querySelectorAll('[data-pan]').forEach(b => b.addEventListener('click', () => {
+      const { w, h } = stageSize();
+      const sc = currentScale();
+      const stepU = (w - 56) * 0.22 / sc;
+      const stepV = (h - 46) * 0.22 / sc;
+      const dir = b.dataset.pan;
+      if (dir === 'left') panU -= stepU;
+      else if (dir === 'right') panU += stepU;
+      else if (dir === 'up') panV += stepV;
+      else if (dir === 'down') panV -= stepV;
+      draw();
+    }));
 
-    let drag = null;
+    // 1本指／マウスドラッグで移動、2本指ピンチで拡大・縮小＋移動
+    const pointers = new Map();
+    let drag = null, pinch = null;
+    const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const mid2 = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     stage.addEventListener('pointerdown', e => {
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pu: panU, pv: panV };
-      stage.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+      if (pointers.size === 1) {
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pu: panU, pv: panV };
+        pinch = null;
+      } else if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { d0: Math.max(10, dist2(a, b)), m0: mid2(a, b), z0: zoom, pu: panU, pv: panV };
+        drag = null;
+      }
       e.preventDefault();
     });
     stage.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.id) return;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const pts = (currentSnap && currentSnap.points) || [];
       if (!pts.length) return;
-      const { w, h } = stageSize();
-      const { scale } = computeMetrics(pts, Math.max(40, w - 56), Math.max(40, h - 46), zoom);
-      panU = drag.pu - (e.clientX - drag.x) / scale;
-      panV = drag.pv + (e.clientY - drag.y) / scale;
-      draw();
+      if (pinch && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const d1 = Math.max(10, dist2(a, b)), m1 = mid2(a, b);
+        zoom = Math.min(20, Math.max(0.25, pinch.z0 * (d1 / pinch.d0)));
+        const sc = currentScale();
+        panU = pinch.pu - (m1.x - pinch.m0.x) / sc;
+        panV = pinch.pv + (m1.y - pinch.m0.y) / sc;
+        draw();
+      } else if (drag && e.pointerId === drag.id) {
+        const sc = currentScale();
+        panU = drag.pu - (e.clientX - drag.x) / sc;
+        panV = drag.pv + (e.clientY - drag.y) / sc;
+        draw();
+      }
     });
-    const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
+    const end = e => {
+      pointers.delete(e.pointerId);
+      if (drag && e.pointerId === drag.id) drag = null;
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 1) {
+        const [[id, pt]] = [...pointers.entries()];
+        drag = { id, x: pt.x, y: pt.y, pu: panU, pv: panV };
+      }
+    };
     stage.addEventListener('pointerup', end);
     stage.addEventListener('pointercancel', end);
     stage.addEventListener('wheel', e => {
@@ -510,19 +571,20 @@
     host.innerHTML = '';
     host.append(wrap);
     let ro = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => draw());
+    const RO = win.ResizeObserver || root.ResizeObserver;
+    if (typeof RO !== 'undefined') {
+      ro = new RO(() => draw());
       ro.observe(stage);
     }
     draw();
-    requestAnimationFrame(draw);
+    (win.requestAnimationFrame || requestAnimationFrame)(draw);
     return {
       update(nextSnap) {
         currentSnap = nextSnap;
-        if (nextSnap && nextSnap.note) info.textContent = nextSnap.note;
-        else if (nextSnap && nextSnap.latest) info.textContent = nextSnap.latest.label + '：X=' + f3(nextSnap.latest.x) + '  Y=' + f3(nextSnap.latest.y);
+        updateInfo(nextSnap);
         draw();
       },
+      getView: () => ({ zoom, panU, panV }),
       redraw: draw,
       destroy() { if (ro) ro.disconnect(); }
     };

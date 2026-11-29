@@ -2202,39 +2202,38 @@
   let graphPopup = null;
   function syncGraphViewers(snap) {
     if (graphModal) graphModal.update(snap);
-    if (graphPopup && !graphPopup.closed) {
-      try { renderGraphPopup(graphPopup, snap); } catch { /* 閉じられた場合 */ }
-    }
-  }
-  function renderGraphPopup(win, snap) {
-    const stage = win.document.getElementById('stage');
-    const info = win.document.getElementById('info');
-    if (!stage) return;
-    const w = Math.max(260, Math.round(stage.clientWidth || win.innerWidth - 24));
-    const h = Math.max(240, Math.round(stage.clientHeight || win.innerHeight - 64));
-    stage.innerHTML = FxCoordGraph.renderSvg(snap, { width: w, height: h, dark: true });
-    if (info) {
-      info.textContent = (snap && snap.note) || (snap && snap.latest ? snap.latest.label + '  X=' + snap.latest.x.toFixed(3) + '  Y=' + snap.latest.y.toFixed(3) : 'X=北↑  Y=東→');
+    if (graphPopup && graphPopup.win && !graphPopup.win.closed) {
+      try { graphPopup.view.update(snap); } catch { /* 閉じられた場合 */ }
     }
   }
   function openGraphPopup(snap) {
     const data = snap || (run && run.graph ? run.graph.snapshot() : lastGraphSnap);
     if (!data || !window.FxCoordGraph) return;
-    const w = window.open('', 'fx5800p-coord-graph', 'width=680,height=680,resizable=yes,scrollbars=no');
+    const w = window.open('', 'fx5800p-coord-graph', 'width=720,height=720,resizable=yes,scrollbars=no');
     if (!w) { toast('ポップアップがブロックされました（ブラウザ設定を確認してください）', 5000); return; }
-    graphPopup = w;
     w.document.open();
     w.document.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>測量座標グラフ</title>'
-      + '<style>html,body{margin:0;height:100%;background:#16181c;color:#eef0f4;font-family:system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}'
+      + '<style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#16181c;color:#eef0f4;font-family:system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}'
       + 'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#252830;border-bottom:1px solid #3c404a;font-size:13px}'
-      + 'header b{color:#fff} header span{color:#ffd27a;font-family:Consolas,monospace}'
-      + '#stage{flex:1;min-height:0;padding:8px} #stage svg{width:100%;height:100%;display:block}</style></head>'
-      + '<body><header><b>座標グラフ（X=北↑・Y=東→・1:1実縮尺）</b><span id="info"></span></header><div id="stage"></div></body></html>');
+      + 'header b{color:#fff} header span{color:#9ea5b2;font-size:12px}'
+      + '#host{flex:1;min-height:0;padding:8px;display:flex;flex-direction:column}'
+      + '.cg-zoom-wrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}'
+      + '.cg-zoom-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px}'
+      + '.cg-zbtn{min-height:32px;padding:3px 10px;border:1px solid #525763;border-radius:7px;background:#30343e;color:#eef0f4;font-size:12.5px;font-weight:700;cursor:pointer}'
+      + '.cg-zbtn:active{background:#e0a12a;color:#1a1915;border-color:#e0a12a}'
+      + '.cg-pan{min-width:34px;padding:3px 8px}'
+      + '.cg-zsep{width:1px;height:20px;background:#444854;margin:0 2px}'
+      + '.cg-zpct{font:700 12px Consolas,monospace;color:#aab4c4;padding:0 4px}'
+      + '.cg-zinfo{margin-left:auto;font:600 12px Consolas,monospace;color:#ffd27a}'
+      + '.cg-zoom-stage{flex:1;min-height:240px;border:1px solid #3c404a;border-radius:8px;overflow:hidden;background:#16181c;touch-action:none;cursor:grab}'
+      + '.cg-zoom-stage:active{cursor:grabbing} .cg-svg{width:100%;height:100%;display:block}</style></head>'
+      + '<body><header><b>座標グラフ（X=北↑・Y=東→・1:1実縮尺）</b><span>ドラッグで移動・ホイールで拡大縮小</span></header><div id="host"></div></body></html>');
     w.document.close();
-    const redraw = () => { if (!w.closed) renderGraphPopup(w, (run && run.graph ? run.graph.snapshot() : lastGraphSnap) || data); };
-    w.addEventListener('resize', redraw);
-    redraw();
-    setTimeout(redraw, 50);
+    const host = w.document.getElementById('host');
+    const view = FxCoordGraph.mountInteractive(host, data, { dark: true });
+    graphPopup = { win: w, view };
+    w.addEventListener('resize', () => view.redraw());
+    w.addEventListener('beforeunload', () => { view.destroy(); if (graphPopup && graphPopup.win === w) graphPopup = null; });
   }
   function showSplitGraph() {
     if (mode !== 'run' || !run || !run.graph || activeProgMenu()) return false;
