@@ -80,7 +80,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; -webkit-user
 .mth-sup { font-size: .68em; vertical-align: super; line-height: 0; }
 @keyframes blink { 50% { background: transparent; color: inherit; } }
 @keyframes blink-ovr { 50% { box-shadow: none; } }
-.mtab { border: 1px solid var(--ink); border-radius: 4px; background: transparent; color: var(--ink); font-size: .78em; font-weight: 700; padding: 1px 6px; margin-left: 4px; }
+.mtab { border: 1px solid var(--ink); border-radius: 6px; background: transparent; color: var(--ink); font-size: 13px; font-weight: 700; min-height: 36px; padding: 4px 10px; cursor: pointer; }
 .mtab.on { background: var(--ink); color: var(--lcd); }
 .msep { border-top: 1px dashed var(--ink); margin: 3px 2px; opacity: .55; }
 .probe { position: absolute; visibility: hidden; white-space: pre; font-size: 20px; }
@@ -163,6 +163,10 @@ button { font: inherit; color: inherit; touch-action: manipulation; -webkit-user
 .calc:not(.free).menu-open .top, .calc:not(.free).menu-open .fkeys, .calc:not(.free).menu-open .bar { display: none; }
 .calc.menu-open .bezel { flex: 1 1 0; min-height: 0; display: flex; }
 .calc:not(.free).menu-open .nkeys { flex: 0 0 34dvh; }
+/* スマホ（768px未満）：メニュー一覧は全画面表示にして選びやすくする（下部帯の「テンキー」で番号入力も切替可） */
+@media (max-width: 767px) {
+  .calc:not(.free).menu-open:not(.menu-numpad):not(.curve-open) .nkeys { display: none; }
+}
 .calc.menu-open .lcd { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .calc.menu-open .screen { height: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: calc(16px * var(--fs, 1)); }
 
@@ -259,15 +263,22 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
 .lo-new { display: flex; gap: 6px; }
 .lo-new input { flex: 1; min-width: 0; background: #17181b; color: #eee; border: 1px solid #44484f; border-radius: 8px; padding: 8px; font-size: 16px; }
 .lo-new button { background: #e0a12a; color: #1b1b1b; border: 0; border-radius: 8px; padding: 0 14px; font-weight: 700; }
-.menu-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 6px; border-bottom: 1px solid #0003; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
-.menu-head b { font-size: 16px; flex: 1; }
-.menu-head .mcount { font-size: 12px; opacity: .7; }
-.mback { border: 1px solid #0005; background: #0000000d; border-radius: 6px; padding: 4px 10px; font-size: 14px; color: var(--ink); }
-.menu-list { flex: 1; overflow: auto; padding: 6px 0; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; }
+.menu-head, .menu-top { display: flex; align-items: center; gap: 8px; padding: 2px 2px 5px; border-bottom: 1px solid #0003; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; flex: 0 0 auto; }
+.menu-head b, .menu-top b { font-size: 16px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-head .mcount, .menu-top .mcount { font-size: 12px; opacity: .72; flex: 0 0 auto; }
+.mnum-buf { font: 700 13px "Consolas", "Menlo", monospace; background: var(--ink); color: var(--lcd); padding: 1px 7px; border-radius: 5px; }
+.menu-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 2px 2px; border-top: 2px solid #0003; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+.mback { border: 1px solid #0005; background: #d6e1c9; border-radius: 7px; padding: 6px 12px; min-height: 36px; font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.mback:active { background: var(--ink); color: var(--lcd); }
+.mnum-toggle { margin-left: auto; border: 1px solid #0005; background: #ffffff44; border-radius: 7px; padding: 6px 10px; min-height: 36px; font-size: 13px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.mnum-toggle.on { background: var(--ink); color: var(--lcd); border-color: var(--ink); }
+@media (min-width: 768px) { .mnum-toggle { display: none; } }
+.menu-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; display: flex; flex-direction: column; gap: 5px; overscroll-behavior: contain; }
 .menu-list.grid { display: grid; grid-template-columns: repeat(3, 1fr); align-content: start; }
 .mi { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border: 1px solid #0003; border-radius: 7px; background: #ffffff38; color: var(--ink); text-align: left; font: 600 17px "Consolas", "Menlo", "MS Gothic", monospace; }
 .menu-list.grid .mi { justify-content: center; text-align: center; padding: 6px 4px; font-size: 15px; }
 .mi .no { flex: 0 0 auto; width: 1.6em; height: 1.6em; border-radius: 50%; background: var(--ink); color: var(--lcd); display: grid; place-items: center; font-size: 13px; }
+.mi .no.no2 { width: auto; min-width: 2.15em; height: 1.9em; padding: 0 .35em; border-radius: 6px; font: 700 14px "Consolas", "Menlo", monospace; }
 .mi .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; font-weight: 600; }
 .mi.sel { background: var(--ink); color: var(--lcd); border-color: var(--ink); }
 .mi.sel .no { background: var(--lcd); color: var(--ink); }
@@ -285,7 +296,7 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
 .ind .ihint { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 700; font-size: .95em; line-height: 1.25; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; background: var(--ink); color: var(--lcd); padding: 0 .4em; border-radius: 3px; }
 .mi .ds { font: 400 12.5px/1.35 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; opacity: .85; white-space: normal; overflow-wrap: anywhere; }
 .mhelp { flex: 0 0 44px; border: 1px solid #0003; border-radius: 7px; background: #ffffff38; color: var(--ink); font: 700 18px system-ui, sans-serif; }
-.mdesc { border: 1px solid #0004; border-radius: 6px; background: transparent; color: var(--ink); font: 600 12px system-ui, "Hiragino Sans", sans-serif; padding: 3px 8px; }
+.mdesc { border: 1px solid #0004; border-radius: 6px; background: transparent; color: var(--ink); font: 700 12.5px system-ui, "Hiragino Sans", sans-serif; min-height: 36px; padding: 4px 10px; cursor: pointer; }
 .mdesc.on { background: var(--ink); color: var(--lcd); }
 .menu-help { flex: 1; overflow: auto; padding: 8px 2px; white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.6 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; overscroll-behavior: contain; }
 
@@ -599,9 +610,57 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
   .guide-foot { display: none; }
 }
 @media (min-width: 768px) and (max-width: 1280px) {
-  body.guide-side .calc:not(.free) {
+  body.guide-side .calc:not(.free),
+  body.graph-side .calc:not(.free) {
     max-width: min(480px, calc(100vw - 312px));
     margin-left: max(10px, calc((100vw - min(480px, calc(100vw - 312px)) - min(380px, max(280px, calc(100vw - 492px))) - 24px) / 2));
     margin-right: auto;
   }
 }
+
+.guide-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; color: #eef0f4; }
+
+/* 液晶内の測量座標グラフ（PC・タブレットで自動分割表示） */
+.calc.graph-split:not(.free):not(.menu-open) .screen {
+  min-height: 204px;
+  height: max(204px, calc(var(--lcd-fs) * 1.22 * 4 + var(--lcd-extra, 0px)));
+}
+.calc.free.graph-split .screen { height: auto; flex: 1; min-height: 0; }
+.run-split { display: flex; gap: 6px; height: 100%; min-height: 0; align-items: stretch; }
+.run-text { flex: 1 1 50%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+.run-graph {
+  flex: 1 1 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  border: 1px solid #49654888; border-radius: 5px; background: #eef4e4; overflow: hidden;
+  font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
+.cg-head {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 2px 6px; background: #2c4028; color: #eef4e4; font-size: 11px; font-weight: 700;
+}
+.cg-exp {
+  border: 1px solid #a8c49a; border-radius: 4px; background: #eef4e4; color: #1b2a18;
+  font-size: 10.5px; font-weight: 700; padding: 1px 7px; cursor: pointer;
+}
+.cg-canvas { flex: 1 1 0; min-height: 0; display: flex; overflow: hidden; }
+.cg-svg { width: 100%; height: 100%; display: block; }
+.cg-foot {
+  flex: 0 0 auto; padding: 2px 6px; background: #dde8ce; border-top: 1px solid #b5c6a0;
+  color: #1f2e1c; font: 600 10.5px/1.3 "Consolas", "Menlo", monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* 座標グラフ拡大ビューア（PC/タブレット：浮動窓、スマホ：全画面＋下部固定閉じる帯） */
+.graph-panel-body { padding: 8px 10px 10px; display: flex; flex-direction: column; overflow: hidden; }
+.cg-zoom-wrap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.cg-zoom-tools { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cg-zbtn {
+  min-height: 32px; padding: 3px 10px; border: 1px solid #525763; border-radius: 7px;
+  background: #30343e; color: #eef0f4; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.cg-zbtn:active { background: #e0a12a; color: #1a1915; border-color: #e0a12a; }
+.cg-zinfo { margin-left: auto; font: 600 12px "Consolas", "Menlo", monospace; color: #ffd27a; }
+.cg-zoom-stage {
+  flex: 1 1 0; min-height: 240px; border: 1px solid #3c404a; border-radius: 8px;
+  overflow: hidden; background: #16181c; touch-action: none; cursor: grab;
+}
+.cg-zoom-stage:active { cursor: grabbing; }

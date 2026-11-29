@@ -30,6 +30,7 @@
 <script src="formulas.js"></script>
 <script src="modes.js"></script>
 <script src="mathx.js"></script>
+<script src="coordgraph.js"></script>
 </head>
 <body>
 <h1>試験（angle.js・geo.js・points.js）</h1>
@@ -610,6 +611,41 @@
     const withoutMenu = z.source.split('\n').filter(l => !/^\s*'メニュー/.test(l)).join('\n');
     const fixed = FxProgInfo.tidy('ZAHYO', withoutMenu);
     return FxBasic.meta(fixed).menu.length;
+  });
+  // ---- 座標グラフ（coordgraph.js）の単体試験 ----
+  test('FxCoordGraph：GYAKU 入力で P1・P2 と測線・SVG が生成される', true, () => {
+    const tr = FxCoordGraph.createTracker('GYAKU');
+    const vars = { U: 100, V: 200, P: 103, Q: 204, I: 5, W: 53.13 };
+    tr.onInput({ prog: 'GYAKU', label: 'Y1', target: 'V' }, 200, vars);
+    tr.onInput({ prog: 'GYAKU', label: 'Y2', target: 'Q' }, 204, vars);
+    tr.onPause({ prog: 'GYAKU' }, vars, [{ text: 'HD', value: false }, { text: '5.000', value: true }]);
+    const snap = tr.snapshot();
+    const svg = FxCoordGraph.renderSvg(snap, { width: 300, height: 220 });
+    return snap.points.length === 2 && snap.lines.length === 1 && svg.includes('<svg') && svg.includes('P1') && svg.includes('P2');
+  });
+  test('FxCoordGraph：MENSEK 3頂点で閉多角形(polygon)が生成される', true, () => {
+    const tr = FxCoordGraph.createTracker('MENSEK');
+    const vars = { N: 3, E: 0, F: 0, P: 10, Q: 0, S: 60, L: 27.662 };
+    tr.onInput({ prog: 'MENSEK', label: 'TEN-SU', target: 'N' }, 3, vars);
+    tr.onInput({ prog: 'MENSEK', label: 'Y1', target: 'F' }, 0, vars);
+    tr.onInput({ prog: 'MENSEK', label: 'PY', target: 'Q' }, 0, vars);
+    vars.P = 0; vars.Q = 6;
+    tr.onInput({ prog: 'MENSEK', label: 'PY', target: 'Q' }, 6, vars);
+    tr.onPause({ prog: 'MENSEK' }, vars, [{ text: 'AREA(M2)', value: false }]);
+    const snap = tr.snapshot();
+    const svg = FxCoordGraph.renderSvg(snap);
+    return snap.points.length === 3 && snap.polygons.length === 1 && svg.includes('<polygon') && snap.note.includes('30.000');
+  });
+  test('FxCoordGraph：SUISEN 垂線モードで測点(P)と垂線の足(足1)の両方が描かれる', true, () => {
+    const tr = FxCoordGraph.createTracker('SUISEN');
+    const vars = { U: 0, V: 0, P: 10, Q: 0, X: 4, Y: 3, N: 3 };
+    tr.onInput({ prog: 'SUISEN', label: 'Y2', target: 'Q' }, 0, vars);
+    tr.onInput({ prog: 'SUISEN', label: 'PX', target: 'X' }, 4, vars);
+    tr.onInput({ prog: 'SUISEN', label: 'PY', target: 'Y' }, 3, vars);
+    vars.X = 4; vars.Y = 0;
+    tr.onPause({ prog: 'SUISEN' }, vars, [{ text: 'AY', value: false }]);
+    const snap = tr.snapshot();
+    return snap.points.length === 4 && snap.points.some(p => p.label === 'P1' && p.y === 3) && snap.points.some(p => p.label === '足1' && p.y === 0);
   });
   }
 
