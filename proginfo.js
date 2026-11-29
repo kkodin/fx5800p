@@ -124,8 +124,8 @@
     TRV: {
       name: '開放トラバース・放射',
       summary: '後視点と器械点から測点座標 FX・FY を出し、0 で機械を進めて連続トラバース測量',
-      usage: ['BX・BY：後視点、OX・OY：器械点の座標（前回と同じなら EXE）', 'HA（水平角）・HD（水平距離）を入れると OBXY で FX・FY が出る', 'KAIHOU=0 HOUSYA=1：0 で後視点←器械点・器械点←求点に進め、1 で同じ器械点のまま続ける'],
-      vars: { A: '後視点の X', B: '後視点の Y', U: '器械点の X', V: '器械点の Y', W: '後視方向角（HOKO が計算）', H: '水平角（後視点を 0）', L: '水平距離', X: '求点の X', Y: '求点の Y', O: '0=開放（機械を進める）／1=放射（そのまま）' },
+      usage: ['BX・BY：後視点、OX・OY：器械点の座標（前回と同じなら EXE）', 'L（水平距離）・HA（水平角）を入れると OBXY で FX・FY が出る', 'KAIHOU=0 HOUSYA=1：0 で後視点←器械点・器械点←求点に進め、1 で同じ器械点のまま続ける'],
+      vars: { A: '後視点の X', B: '後視点の Y', U: '器械点の X', V: '器械点の Y', W: '後視方向角（HOKO が計算）', L: '水平距離', H: '水平角（後視点を 0）', X: '求点の X', Y: '求点の Y', O: '0=開放（機械を進める）／1=放射（そのまま）' },
       help: ['SUB の HOKO・OBXY と連動する', '進んだあとの U,V,A,B,W,X,Y がすべて更新されるので、他の座標プログラムへそのまま引き継げる']
     },
     KOUSAT: {
@@ -159,7 +159,7 @@
     ['HOUSYA', 'Deg:Fix 3\n"OX"?U:"OY"?V\n"HOKO=0 BS=1"?→O\nIf O=1:Then "BX"?A:"BY"?B:A→P:B→Q:Prog "HOKO"\nElse "HOKO"?W:IfEnd\nLbl 1\nIf O=1:Then "HA"?H:Else 0→H:IfEnd\n"HD"?L\nProg "OBXY"\n"X":X◢\n"Y":Y◢\nIf O=0:Then "HOKO"?W:IfEnd\nGoto 1'],
     ['GYAKU', 'Deg:Fix 3\n"X1"?U:"Y1"?V\n"X2"?P:"Y2"?Q\nProg "HOKO"\n"HOKO":W▸DMS◢\n"HD":I◢\n"Z 1/0"?→O\nIf O=1:Then "Z1"?R:"Z2"?S:S-R→T:"DZ":T◢"SD":√(I²+T²)◢If I≠0:Then "KOUBAI%":T÷I×100◢IfEnd:IfEnd'],
     ['SOKUSET', 'Deg:Fix 3\n"OX"?U:"OY"?V\n"BX"?A:"BY"?B\nA→P:B→Q:Prog "HOKO"\nLbl 1\n"PX"?X:"PY"?Y\nProg "HADI"\nGoto 1'],
-    ['TRV', 'Deg:Fix 3\n"BX"?A:"BY"?B\n"OX"?U:"OY"?V\nLbl 1\nA→P:B→Q:Prog "HOKO"\n"HA"?H:"HD"?L\nProg "OBXY"\n"FX":X◢\n"FY":Y◢\n"KAIHOU=0 HOUSYA=1"?→O\nIf O=0:Then U→A:V→B:X→U:Y→V:IfEnd\nGoto 1'],
+    ['TRV', 'Deg:Fix 3\n"BX"?A:"BY"?B\n"OX"?U:"OY"?V\nLbl 1\nA→P:B→Q:Prog "HOKO"\n"L"?L:"HA"?H\nProg "OBXY"\n"FX":X◢\n"FY":Y◢\n"KAIHOU=0 HOUSYA=1"?→O\nIf O=0:Then U→A:V→B:X→U:Y→V:IfEnd\nGoto 1'],
     ['KOUSAT', 'Deg:Fix 3\n"4PT=1 2PT+ANG=2"?→O\n"X1"?E:"Y1"?F\nIf O=1:Then "X2"?G:"Y2"?H:Pol(G-E,H-F):J→M:Else "HOKO1"?M:IfEnd\n"X3"?P:"Y3"?Q\nIf O=1:Then "X4"?R:"Y4"?S:Pol(R-P,S-Q):J→N:Else "HOKO2"?N:IfEnd\nsin(N-M)→D\nIf Abs(D)<1ᴇ-9:Then "HEIKOU":Stop:IfEnd\n((P-E)×sin(N)-(Q-F)×cos(N))÷D→T\nE+T×cos(M)→X:F+T×sin(M)→Y\n"KX":X◢\n"KY":Y◢\n"SOKUSET 1/0"?→O\nIf O=1:Then Prog "HADI":IfEnd'],
     ['SUISEN', 'Deg:Fix 3\n"X1"?U:"Y1"?V\n"X2"?P:"Y2"?Q\nProg "HOKO"\n"SUISEN=1 HABA=2"?→O\nLbl 1\nIf O=1:Then "PX"?X:"PY"?Y:Pol(X-U,Y-V):I×cos(J-W)→D:I×sin(J-W)→N:"DIST":D◢If N<0:Then "HIDARI":Abs(N)◢Else "MIGI":N◢IfEnd:Rec(D,W):U+I→X:V+J→Y:"AX":X◢"AY":Y◢\nElse "DIST"?D:"OFF R+ L-"?N:Rec(D,W):U+I→E:V+J→F:Rec(N,W+90):E+I→X:F+J→Y:"X":X◢"Y":Y◢IfEnd\nGoto 1'],
     ['MENSEK', 'Deg:Fix 3\n"TEN-SU"?→N\nIf N<3:Then "3TEN IJOU":Stop:IfEnd\n0→S:0→L\n"X1"?→E:"Y1"?→F\nE→A:F→B\nFor 2→K To N\n"PX"?→P:"PY"?→Q\nS+(A×Q-B×P)→S\nPol(P-A,Q-B):L+I→L\nP→A:Q→B\nNext\nS+(A×F-B×E)→S\nPol(E-A,F-B):L+I→L\n"AREA(M2)":Abs(S)÷2◢\n"SHUCHO(M)":L◢']

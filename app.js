@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.5.2';
+  const VERSION = '1.5.3';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
@@ -65,11 +65,21 @@
     if (added || updated || removed) save();
     return { added, updated, removed };
   }
+  const OLD_TRV_BODY = 'Deg:Fix 3\n"BX"?A:"BY"?B\n"OX"?U:"OY"?V\nLbl 1\nA→P:B→Q:Prog "HOKO"\n"HA"?H:"HD"?L\nProg "OBXY"\n"FX":X◢\n"FY":Y◢\n"KAIHOU=0 HOUSYA=1"?→O\nIf O=0:Then U→A:V→B:X→U:Y→V:IfEnd\nGoto 1';
   function migrateOldSamples() {
-    if (S.sampleMigratedV2) return;
-    S.sampleMigratedV2 = true;
-    installSurveyPack(true);
-    save();
+    if (!S.sampleMigratedV2) {
+      S.sampleMigratedV2 = true;
+      installSurveyPack(true);
+      save();
+    }
+    // v1.4.24〜v1.5.2 の内蔵 TRV（HA→HD 順）が未編集のまま入っていれば、PC版準拠（L→HA 順）へ自動更新する
+    if (window.FxProgInfo && FxProgInfo.surveyPack) {
+      const idx = S.programs.findIndex(p => p.name === 'TRV' && B.strip(p.source).trim() === OLD_TRV_BODY.trim());
+      if (idx >= 0) {
+        const latest = FxProgInfo.surveyPack().find(p => p.name === 'TRV');
+        if (latest) { S.programs[idx] = latest; save(); }
+      }
+    }
   }
   // 以前の Pocket Calc（IndexedDB）に入れたプログラムを1回だけ引き継ぐ
   function migrateOld() {
@@ -917,7 +927,7 @@
       }
     } else if (tab === 'prog') {
       const hidden = surveyHiddenChildren();
-      const list = sortedPrograms().filter(p => !hidden.has(p.name));
+      const list = sortedPrograms().filter(p => !hidden.has(p.name) && !isSubProgram(p));
       if (!list.length) html = '<div class="tb-empty">プログラムがありません</div>';
       for (const p of list) {
         const md = B.meta(p.source), hasHelp = md.summary || md.help || md.usage.length || Object.keys(md.vars).length;
@@ -1472,6 +1482,13 @@
     setTimeout(() => { inp.focus(); inp.select(); }, 40);
   }
   const SURVEY_INTERNAL_SUBS = ['HOKO', 'OBXY', 'HADI'];
+  function isSubProgram(p) {
+    if (!p) return false;
+    const nm = String(p.name || '').trim().toUpperCase();
+    if (SURVEY_INTERNAL_SUBS.includes(nm) || /^SUB\d*$/.test(nm)) return true;
+    const title = B.meta(p.source).title || '';
+    return /[（(](?:[^）)]*[\sの])?SUB[）)]/i.test(title);
+  }
   function surveyHiddenChildren() {
     const z = S.programs.find(p => p.name === 'ZAHYO');
     if (!z) return new Set();
@@ -1522,9 +1539,11 @@
     let list = canSwitchFmla
       ? all.filter(p => fmlaTab ? p.mode === 'Formula' : p.mode !== 'Formula')
       : all;
-    // 実行一覧（アプリ版）：ZAHYO の 7 種本体と共通 SUB（HOKO/OBXY/HADI）は入口 ZAHYO の中へまとめる
-    const hideChildren = kind === 'RUN' && !fmlaTab ? surveyHiddenChildren() : null;
-    if (hideChildren && hideChildren.size) list = list.filter(p => !hideChildren.has(p.name));
+    // 実行一覧（アプリ版）：ZAHYO の 7 種本体は入口 ZAHYO の中へまとめ、すべての SUB（SUB1/SUB2/HOKO/OBXY/HADI 等）も隠す
+    if (kind === 'RUN' && !fmlaTab) {
+      const hideChildren = surveyHiddenChildren();
+      list = list.filter(p => !hideChildren.has(p.name) && !isSubProgram(p));
+    }
     const titleBase = fmlaTab
       ? { RUN: 'Fmla List 実行', EDIT: 'Fmla Edit 編集', DELETE: 'Fmla Delete 削除' }[kind]
       : { RUN: 'Prog List 実行', EDIT: 'Prog Edit 編集', DELETE: 'Prog Delete 削除', EXPORT: 'Export 書出', CCL: 'CCL 電卓用（.ccl）' }[kind];

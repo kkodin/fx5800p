@@ -423,10 +423,106 @@
     });
   }
 
+  // ディスプレイ左下の常設ハンドル：自由配置では縦横を可変（他ブロックもボタンが使える最小サイズまで追従）、標準配置では高さを可変
+  function bindLcdCornerHandle() {
+    const bezel = opt.calc.querySelector('.blk-lcd .bezel');
+    if (!bezel) return;
+    let handle = opt.calc.querySelector('#lcdCornerHandle');
+    if (!handle) {
+      handle = document.createElement('button');
+      handle.id = 'lcdCornerHandle';
+      handle.type = 'button';
+      handle.className = 'lcd-corner-handle';
+      handle.setAttribute('aria-label', 'ディスプレイの大きさを変える');
+      handle.title = 'ドラッグしてディスプレイの大きさを変更';
+      handle.innerHTML = '<span aria-hidden="true">⤡</span>';
+      bezel.append(handle);
+    }
+    let drag = null;
+    const minW = b => KEY_MIN[b] ? Math.min(85, KEY_MIN[b].w / Math.max(1, info.W) * 100) : 14;
+    const minH = b => KEY_MIN[b] ? Math.min(85, KEY_MIN[b].h / Math.max(1, info.H) * 100) : 14;
+    handle.addEventListener('pointerdown', e => {
+      if (drag || e.button !== 0 || menuOpen || editing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+      const L = st[info.orient];
+      if (!info.free) {
+        const bar = opt.calc.querySelector('#lcdResize');
+        drag = {
+          id: e.pointerId, free: false, x: e.clientX, y: e.clientY, layout: L, rotated: info.rotated,
+          startExtra: Number(bar && bar.getAttribute('aria-valuenow')) || Number(L.lcdExtra) || 0,
+          maxExtra: Number(bar && bar.getAttribute('aria-valuemax')) || 0
+        };
+        return;
+      }
+      const start = clone(L.blocks);
+      const vis = BLOCKS.filter(b => b !== 'lcd' && (b !== 'tabs' || start.tabs.show));
+      const rightNb = vis.filter(b => start[b].x >= start.lcd.x + start.lcd.w - 2.5 && overlapsOn(start.lcd, start[b], 'y', 'h'));
+      const leftNb = vis.filter(b => start[b].x + start[b].w <= start.lcd.x + 2.5 && overlapsOn(start.lcd, start[b], 'y', 'h'));
+      const belowNb = vis.filter(b => start[b].y >= start.lcd.y + start.lcd.h - 2.5 && overlapsOn(start.lcd, start[b], 'x', 'w'));
+      drag = { id: e.pointerId, free: true, x: e.clientX, y: e.clientY, layout: L, start, rightNb, leftNb, belowNb };
+    });
+    handle.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const loc = toLocal(e.clientX - drag.x, e.clientY - drag.y);
+      if (!drag.free) {
+        const next = Math.round(clamp(drag.startExtra + loc.dy, 0, drag.maxExtra));
+        if (next !== (drag.layout.lcdExtra || 0)) {
+          drag.layout.lcdExtra = next;
+          opt.onApply(info);
+        }
+        return;
+      }
+      const L = drag.layout, s = drag.start;
+      const dxPct = loc.dx / Math.max(1, info.W) * 100;
+      const dyPct = loc.dy / Math.max(1, info.H) * 100;
+      const MIN_LCD_W = 24, MIN_LCD_H = 18;
+      // まず開始位置へ戻してから安全に再計算
+      for (const b of BLOCKS) L.blocks[b] = Object.assign({}, s[b]);
+      // 横幅の変更（左端固定の配置なら右へ広げる、右寄りなら左へ広げる）
+      if (s.lcd.x <= 1.5) {
+        let maxDw = 100 - (s.lcd.x + s.lcd.w);
+        for (const b of drag.rightNb) maxDw = Math.min(maxDw, Math.max(0, s[b].w - minW(b)));
+        const dw = clamp(dxPct, MIN_LCD_W - s.lcd.w, maxDw);
+        L.blocks.lcd.w = halfPercent(s.lcd.w + dw);
+        for (const b of drag.rightNb) {
+          L.blocks[b].x = halfPercent(s[b].x + dw);
+          L.blocks[b].w = halfPercent(s[b].w - dw);
+        }
+      } else {
+        let maxDl = s.lcd.x;
+        for (const b of drag.leftNb) maxDl = Math.min(maxDl, Math.max(0, s[b].w - minW(b)));
+        const dl = clamp(-dxPct, MIN_LCD_W - s.lcd.w, maxDl);
+        L.blocks.lcd.x = halfPercent(s.lcd.x - dl);
+        L.blocks.lcd.w = halfPercent(s.lcd.w + dl);
+        for (const b of drag.leftNb) L.blocks[b].w = halfPercent(s[b].w - dl);
+      }
+      // 縦幅の変更（下のブロックもボタンが使える最小高さまで追従）
+      let maxDh = 100 - (s.lcd.y + s.lcd.h);
+      for (const b of drag.belowNb) maxDh = Math.min(maxDh, Math.max(0, s[b].h - minH(b)));
+      const dh = clamp(dyPct, MIN_LCD_H - s.lcd.h, maxDh);
+      L.blocks.lcd.h = halfPercent(s.lcd.h + dh);
+      for (const b of drag.belowNb) {
+        L.blocks[b].y = halfPercent(s[b].y + dh);
+        L.blocks[b].h = halfPercent(s[b].h - dh);
+      }
+      apply();
+    });
+    const finish = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      save();
+    };
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+  }
   function init(o) {
     opt = o; st = fix(o.load());
     if (disambiguatePresetNames()) save();
     bindLcdResize();
+    bindLcdCornerHandle();
     apply();
     let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(apply, 80); });
     if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(apply, 120));
@@ -434,10 +530,54 @@
   function tabsOpen() {
     return !!(info.free && st && st[info.orient] && st[info.orient].blocks.tabs.show);
   }
+  // 関数窓（tabs）を閉じたら空いた分だけディスプレイを自動で広げ、開き直したら元へ戻す
   function toggleTabs(show) {
     if (!st || !info.free) return false;
-    const tb = st[info.orient].blocks.tabs;
-    tb.show = show === undefined ? !tb.show : !!show;
+    const L = st[info.orient];
+    const tb = L.blocks.tabs, lcd = L.blocks.lcd;
+    const next = show === undefined ? !tb.show : !!show;
+    if (next === !!tb.show) return next;
+    tb.show = next;
+    const others = BLOCKS.filter(b => b !== 'lcd' && b !== 'tabs');
+    if (!next) {
+      L.lcdBeforeTabs = { x: lcd.x, y: lcd.y, w: lcd.w, h: lcd.h };
+      if (Math.abs((lcd.y + lcd.h) - tb.y) <= 2.5 && overlapsOn(lcd, tb, 'x', 'w')) {
+        let bottom = tb.y + tb.h;
+        for (const b of others) {
+          const ob = L.blocks[b];
+          if (overlapsOn(lcd, ob, 'x', 'w') && ob.y >= lcd.y + lcd.h - 1) bottom = Math.min(bottom, ob.y);
+        }
+        if (bottom > lcd.y + lcd.h) lcd.h = halfPercent(Math.min(100 - lcd.y, bottom - lcd.y));
+      } else if (Math.abs((lcd.x + lcd.w) - tb.x) <= 2.5 && overlapsOn(lcd, tb, 'y', 'h')) {
+        let right = tb.x + tb.w;
+        for (const b of others) {
+          const ob = L.blocks[b];
+          if (overlapsOn(lcd, ob, 'y', 'h') && ob.x >= lcd.x + lcd.w - 1) right = Math.min(right, ob.x);
+        }
+        if (right > lcd.x + lcd.w) lcd.w = halfPercent(Math.min(100 - lcd.x, right - lcd.x));
+      } else if (Math.abs((tb.x + tb.w) - lcd.x) <= 2.5 && overlapsOn(lcd, tb, 'y', 'h')) {
+        let left = tb.x;
+        for (const b of others) {
+          const ob = L.blocks[b];
+          if (overlapsOn(lcd, ob, 'y', 'h') && ob.x + ob.w <= lcd.x + 1) left = Math.max(left, ob.x + ob.w);
+        }
+        if (left < lcd.x) { lcd.w = halfPercent(lcd.w + (lcd.x - left)); lcd.x = halfPercent(left); }
+      } else if (Math.abs((tb.y + tb.h) - lcd.y) <= 2.5 && overlapsOn(lcd, tb, 'x', 'w')) {
+        let top = tb.y;
+        for (const b of others) {
+          const ob = L.blocks[b];
+          if (overlapsOn(lcd, ob, 'x', 'w') && ob.y + ob.h <= lcd.y + 1) top = Math.max(top, ob.y + ob.h);
+        }
+        if (top < lcd.y) { lcd.h = halfPercent(lcd.h + (lcd.y - top)); lcd.y = halfPercent(top); }
+      }
+    } else if (L.lcdBeforeTabs) {
+      const prev = L.lcdBeforeTabs;
+      lcd.x = prev.x; lcd.y = prev.y; lcd.w = prev.w; lcd.h = prev.h;
+      delete L.lcdBeforeTabs;
+    } else if (overlapsOn(lcd, tb, 'x', 'w') && overlapsOn(lcd, tb, 'y', 'h')) {
+      if (tb.y > lcd.y) lcd.h = halfPercent(Math.max(18, tb.y - lcd.y));
+      else if (tb.x > lcd.x) lcd.w = halfPercent(Math.max(24, tb.x - lcd.x));
+    }
     save();
     apply();
     return tb.show;

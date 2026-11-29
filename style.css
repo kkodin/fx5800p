@@ -43,6 +43,16 @@ button { font: inherit; color: inherit; touch-action: manipulation; -webkit-user
 .lcd-resize:focus-visible { outline: 2px solid var(--exe); outline-offset: -2px; border-radius: 6px; }
 .calc.rotated .lcd-resize { cursor: ew-resize; }
 .calc.free .lcd-resize, .calc.menu-open .lcd-resize, .bezel:has(.lcd.editing) .lcd-resize { display: none; }
+/* ディスプレイ窓の左下常設リサイズハンドル（自由配置は縦横・標準配置は高さを可変） */
+.lcd-corner-handle {
+  position: absolute; left: 2px; bottom: 2px; z-index: 8;
+  width: 28px; height: 28px; padding: 0; border: 1px solid #3f4742;
+  border-radius: 0 8px 0 6px; background: #262b28d9; color: #ffd27a;
+  display: grid; place-items: center; font-size: 14px; line-height: 1;
+  cursor: nesw-resize; touch-action: none; box-shadow: 0 1px 4px #0006;
+}
+.lcd-corner-handle:hover, .lcd-corner-handle:active { background: #e0a12a; color: #191814; border-color: #e0a12a; }
+.calc.menu-open .lcd-corner-handle, .calc.lo-edit .lcd-corner-handle, .bezel:has(.lcd.editing) .lcd-corner-handle { display: none; }
 .calc:not(.free):not(.menu-open) .screen { height: calc(var(--lcd-fs) * 1.22 * 4 + var(--lcd-extra, 0px)); }
 .lcd {
   position: relative; background: linear-gradient(170deg, var(--lcd), var(--lcd2)); color: var(--ink);
