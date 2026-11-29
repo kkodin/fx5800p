@@ -294,7 +294,7 @@
   function meta(source) {
     const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
     let summary = '', title = '';
-    const help = [], usage = [], vars = {};
+    const help = [], usage = [], menu = [], vars = {};
     for (const l of lines) {
       if (!isNote(l)) continue;
       const t = l.replace(/^\s*'/, '');
@@ -302,6 +302,12 @@
       if ((m = t.match(/^\s*名前\s*[:：]?\s*(.*)$/))) { if (!title) title = m[1].trim(); }
       else if ((m = t.match(/^\s*説明\s*[:：]?\s*(.*)$/))) { if (!summary) summary = m[1].trim(); else help.push(m[1]); }
       else if ((m = t.match(/^\s*使い方\s*[:：]?\s*(.*)$/))) { if (m[1].trim()) usage.push(m[1].trim()); }
+      else if ((m = t.match(/^\s*メニュー\s*[:：]?\s*(.*)$/))) {
+        for (const part of m[1].split(/[,、]/)) {
+          const pm = part.trim().match(/^(\d+)\s*[=＝:：]\s*([A-Za-z0-9_-]+)$/);
+          if (pm) menu.push({ no: pm[1], prog: pm[2].toUpperCase() });
+        }
+      }
       else if ((m = t.match(/^\s*変数\s*[:：]?\s*(.*)$/))) {
         // A=既知点の X、B＝…、Z[1]=曲線の数。名前の中の「＝」「、」はそのまま（区切りは「、のあとに 変数＝」の所だけ）
         const V = '(?:Z\\[\\d+\\]|[A-Zθ]|Ans)';
@@ -314,7 +320,7 @@
       }
       else if ((m = t.match(/^\s*解説\s*[:：]?\s?(.*)$/))) help.push(m[1]);
     }
-    return { title, summary, usage, vars, help: help.join('\n').replace(/\s+$/, '') };
+    return { title, summary, usage, vars, menu, help: help.join('\n').replace(/\s+$/, '') };
   }
   // 「？」で開く画面の文（名前・説明・使い方・変数・解説をまとめる）
   function helpText(name, source) {

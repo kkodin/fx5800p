@@ -505,3 +505,103 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
 .input-bar .ib-sep { font-size: 10px; color: #7a808c; user-select: none; }
 .input-bar .ib-cycle { padding: 5px 10px; border: 1px solid #566380; border-radius: 6px; background: #3b4459; color: #eef2ff; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .input-bar .ib-cycle:active, .input-bar .ib-btn:active { filter: brightness(1.2); }
+
+/* プログラム内 日本語メニュー（ZAHYO 等、'メニュー 指定時・アプリ限定） */
+.pm-head { display: flex; align-items: center; gap: 6px; padding: 2px 0 5px; border-bottom: 1px solid #0003; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; flex: 0 0 auto; }
+.pm-ht { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.pm-htitle { font-size: calc(15px * var(--fs, 1)); font-weight: 700; line-height: 1.2; }
+.pm-hcode { font: 600 calc(11.5px * var(--fs, 1)) "Consolas", "Menlo", monospace; opacity: .72; }
+.pm-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 5px 0; display: flex; flex-direction: column; gap: 5px; font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+.pm-row { display: flex; align-items: stretch; gap: 4px; border: 1px solid #0003; border-radius: 7px; background: #ffffff44; padding: 3px; }
+.pm-row.sel { background: var(--ink); color: var(--lcd); border-color: var(--ink); }
+.pm-run { flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: inherit; text-align: left; padding: 4px 6px; display: flex; flex-direction: column; gap: 1px; cursor: pointer; border-radius: 5px; }
+.pm-run:active { background: #0001; }
+.pm-code { font: 700 calc(13.5px * var(--fs, 1))/1.2 "Consolas", "Menlo", "MS Gothic", monospace; letter-spacing: .01em; }
+.pm-ttl { font: 700 calc(13.5px * var(--fs, 1))/1.25 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; overflow-wrap: anywhere; }
+.pm-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
+.pm-btn { min-height: 34px; padding: 3px 8px; border: 1px solid #2b3d2788; border-radius: 6px; background: #d6e1c9; color: var(--ink); font: 700 calc(12px * var(--fs, 1))/1.1 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; cursor: pointer; white-space: nowrap; }
+.pm-btn:active { background: var(--ink); color: var(--lcd); }
+.pm-row.sel .pm-btn { background: #d6e1c9; color: var(--ink); border-color: #d6e1c9; }
+.pm-foot { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px solid #0002; font: 600 calc(12px * var(--fs, 1))/1.3 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+.pm-fmsg { opacity: .78; }
+.pm-fin { font-family: "Consolas", "Menlo", monospace; font-weight: 700; }
+
+/* 説明・使い方パネル（アプリ限定：PC/タブレットは横並び浮動窓、スマホは全画面＋下部固定閉じる帯） */
+.guide-panel {
+  position: fixed; z-index: 120; display: flex; flex-direction: column;
+  background: #202227; color: #eef0f4; border: 1px solid #444852;
+  font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  overscroll-behavior: contain;
+}
+.guide-head {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  padding: 10px 12px; background: #292c33; border-bottom: 1px solid #3c404a;
+  user-select: none; -webkit-user-select: none; touch-action: none;
+}
+.guide-ht { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.guide-title { font-size: 15px; font-weight: 700; color: #fff; line-height: 1.3; overflow-wrap: anywhere; }
+.guide-code { font: 700 12px/1.2 "Consolas", "Menlo", monospace; color: #ffd27a; }
+.guide-tabs { display: flex; gap: 4px; flex: 0 0 auto; }
+.guide-tab {
+  min-height: 34px; padding: 4px 12px; border: 1px solid #4d525e; border-radius: 8px;
+  background: #31353e; color: #d5d9e0; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.guide-tab.on { background: #e0a12a; color: #1a1915; border-color: #e0a12a; }
+.guide-close-top {
+  min-height: 34px; padding: 4px 12px; border: 1px solid #525763; border-radius: 8px;
+  background: #363a44; color: #eef0f4; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.guide-close-top:hover { background: #464b58; }
+.guide-body {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px 14px 20px; font-size: 14.5px; line-height: 1.65;
+}
+.guide-sum { margin: 0 0 12px; padding: 10px 12px; background: #292c34; border-left: 4px solid #e0a12a; border-radius: 6px; color: #f4f6fa; }
+.guide-sec { margin: 0 0 14px; }
+.guide-sec h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #ffd27a; letter-spacing: .02em; }
+.guide-ol, .guide-ul { margin: 0; padding-left: 1.35em; display: flex; flex-direction: column; gap: 6px; }
+.guide-ol li, .guide-ul li { overflow-wrap: anywhere; }
+.guide-vars { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.guide-vrow { display: grid; grid-template-columns: 3.4em 1fr; gap: 8px; align-items: baseline; padding: 5px 8px; background: #191b1f; border: 1px solid #323640; border-radius: 6px; }
+.guide-vrow dt { margin: 0; font: 700 14px/1.3 "Consolas", "Menlo", monospace; color: #ffd27a; }
+.guide-vrow dd { margin: 0; font-size: 13.5px; color: #e2e5ec; overflow-wrap: anywhere; }
+.guide-note { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #343842; font-size: 12px; color: #9ea5b2; line-height: 1.5; }
+.guide-foot {
+  flex: 0 0 auto; padding: 10px 14px max(10px, env(safe-area-inset-bottom));
+  background: #17191d; border-top: 1px solid #3c404a;
+}
+.guide-close-bar {
+  display: block; width: 100%; min-height: 46px; border: 0; border-radius: 10px;
+  background: #e0a12a; color: #191712; font-size: 16px; font-weight: 700; cursor: pointer;
+}
+.guide-close-bar:active { filter: brightness(1.1); }
+
+/* スマホ（768px未満）：全画面表示＋下部固定の閉じる帯 */
+@media (max-width: 767px) {
+  .guide-panel { inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: 100dvh; border-radius: 0; border: 0; }
+  .guide-head { padding-top: max(10px, env(safe-area-inset-top)); cursor: default; }
+  .guide-close-top { display: none; }
+  .guide-foot { display: block; }
+}
+/* PC・タブレット（768px以上）：電卓の横に浮動表示して見ながら操作可能 */
+@media (min-width: 768px) {
+  .guide-panel {
+    right: 12px; top: 16px; width: min(380px, max(280px, calc(100vw - 492px)));
+    max-height: calc(100dvh - 32px); border-radius: 12px; box-shadow: 0 10px 36px #000c;
+  }
+  /* 横長 PC・タブレットの自由配置（左上が液晶・右がキー・左下がタブ）では左下へ配置して液晶とキーを隠さない */
+  html.lo-free .guide-panel {
+    left: 6px; top: calc(50% + 4px); right: auto;
+    width: calc(44% - 12px); max-width: none; height: calc(50% - 10px); max-height: calc(50dvh - 10px);
+  }
+  .guide-head { cursor: move; border-radius: 12px 12px 0 0; }
+  .guide-close-top { display: inline-flex; align-items: center; justify-content: center; }
+  .guide-foot { display: none; }
+}
+@media (min-width: 768px) and (max-width: 1280px) {
+  body.guide-side .calc:not(.free) {
+    max-width: min(480px, calc(100vw - 312px));
+    margin-left: max(10px, calc((100vw - min(480px, calc(100vw - 312px)) - min(380px, max(280px, calc(100vw - 492px))) - 24px) / 2));
+    margin-right: auto;
+  }
+}

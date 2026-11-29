@@ -238,11 +238,18 @@
       : $('editor').inputMode === 'text' ? 'キーボードを閉じる' : 'キーボードで編集';
     const resultBtn = $('resultBtn');
     if (resultBtn) resultBtn.hidden = !currentResult();
+    const pm = activeProgMenu();
+    const runGuide = !pm ? activeRunGuideProg() : null;
+    const gDescBtn = $('guideDescBtn'), gUsageBtn = $('guideUsageBtn');
+    if (gDescBtn) gDescBtn.hidden = !runGuide;
+    if (gUsageBtn) gUsageBtn.hidden = !(runGuide && runGuide.meta.usage && runGuide.meta.usage.length);
     const lcd = $('lcd');
     lcd.classList.toggle('editing', mode === 'edit');
-    document.querySelector('.calc').classList.toggle('menu-open', mode === 'menu' || mode === 'curve');
+    const menuOpen = mode === 'menu' || mode === 'curve' || !!pm;
+    document.querySelector('.calc').classList.toggle('menu-open', menuOpen);
     document.querySelector('.calc').classList.toggle('curve-open', mode === 'curve');
-    if (window.FxLayout && FxLayout.setMenu) FxLayout.setMenu(mode === 'menu' || mode === 'curve');
+    document.querySelector('.calc').classList.toggle('prog-menu-open', !!pm);
+    if (window.FxLayout && FxLayout.setMenu) FxLayout.setMenu(menuOpen);
     updateKeyFaces();
     $('editor').hidden = mode !== 'edit';
     $('screen').hidden = mode === 'edit';
@@ -1970,7 +1977,220 @@
     FxPickXY.open({ axis: run.coordinate.axis, hint: runHint() || first.label, toast,
       onPick: (vals, point, axes) => fillRunInputs(vals, point, axes, token, first) });
   }
+  // ---- プログラム内の日本語メニュー表示・説明／使い方パネル（アプリ限定機能） ----
+  function activeProgMenu() {
+    if (mode !== 'run' || !run || run.done || !run.wait || run.wait.type !== 'input') return null;
+    const w = run.wait;
+    const cp = S.programs.find(x => x.name === w.prog) || (run.prog && run.prog.name === w.prog ? run.prog : null);
+    if (!cp) return null;
+    const md = B.meta(cp.source);
+    if (!md.menu || !md.menu.length) return null;
+    const infoMap = (window.FxProgInfo && FxProgInfo.INFO) || {};
+    const items = md.menu.map(it => {
+      const tp = S.programs.find(x => x.name === it.prog);
+      const tmd = tp ? B.meta(tp.source) : null;
+      const inf = infoMap[it.prog] || null;
+      return {
+        no: it.no,
+        prog: it.prog,
+        title: (tmd && tmd.title) || (inf && inf.name) || '',
+        summary: (tmd && tmd.summary) || (inf && inf.summary) || '',
+        usage: (tmd && tmd.usage && tmd.usage.length) ? tmd.usage : (inf && inf.usage) || [],
+        vars: (tmd && Object.keys(tmd.vars || {}).length) ? tmd.vars : (inf && inf.vars) || {},
+        help: (tmd && tmd.help) || (inf && inf.help ? inf.help.join('\n') : ''),
+        exists: !!tp
+      };
+    });
+    return { prog: cp, meta: md, items };
+  }
+  function activeRunGuideProg() {
+    if (mode !== 'run' || !run) return null;
+    const name = (run.wait && run.wait.prog) || run.lastProg || (run.prog && run.prog.name);
+    if (!name || name.startsWith('(')) return null;
+    const p = S.programs.find(x => x.name === name) || (run.prog && run.prog.name === name ? run.prog : null);
+    if (!p) return null;
+    const md = B.meta(p.source);
+    if (!md.summary && !(md.usage && md.usage.length) && !Object.keys(md.vars || {}).length && !md.help) return null;
+    return { prog: p, meta: md };
+  }
+  function progGuideData(progName) {
+    const p = S.programs.find(x => x.name === progName);
+    const md = p ? B.meta(p.source) : null;
+    const inf = (window.FxProgInfo && FxProgInfo.INFO && FxProgInfo.INFO[progName]) || null;
+    return {
+      code: progName,
+      title: (md && md.title) || (inf && inf.name) || progName,
+      summary: (md && md.summary) || (inf && inf.summary) || '',
+      usage: (md && md.usage && md.usage.length) ? md.usage : (inf && inf.usage) || [],
+      vars: (md && Object.keys(md.vars || {}).length) ? md.vars : (inf && inf.vars) || {},
+      help: (md && md.help) || (inf && inf.help ? inf.help.join('\n') : '')
+    };
+  }
+  let guideState = null;
+  function closeProgGuide() {
+    if (!guideState) return;
+    window.removeEventListener('resize', guideState.onResize);
+    guideState.el.remove();
+    guideState = null;
+    document.body.classList.remove('guide-side');
+    fitLcd();
+    render();
+  }
+  function renderGuideBody(data, gTab) {
+    const out = [];
+    if (gTab === 'usage') {
+      if (data.usage && data.usage.length) {
+        out.push('<section class="guide-sec"><h4>使い方（操作手順）</h4><ol class="guide-ol">'
+          + data.usage.map(u => '<li>' + esc(u) + '</li>').join('') + '</ol></section>');
+      } else {
+        out.push('<p class="guide-sum">使い方の登録はありません。</p>');
+      }
+      const vk = Object.keys(data.vars || {});
+      if (vk.length) {
+        out.push('<section class="guide-sec"><h4>入力・結果で使う変数</h4><dl class="guide-vars">'
+          + vk.map(k => '<div class="guide-vrow"><dt>' + esc(k) + '</dt><dd>' + esc(data.vars[k]) + '</dd></div>').join('') + '</dl></section>');
+      }
+    } else {
+      if (data.summary) out.push('<p class="guide-sum">' + esc(data.summary) + '</p>');
+      if (data.help) {
+        const hs = data.help.split('\n').map(s => s.trim()).filter(Boolean);
+        if (hs.length) out.push('<section class="guide-sec"><h4>解説・連動</h4><ul class="guide-ul">' + hs.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul></section>');
+      }
+      const vk = Object.keys(data.vars || {});
+      if (vk.length) {
+        out.push('<section class="guide-sec"><h4>変数の一覧（実機と共通）</h4><dl class="guide-vars">'
+          + vk.map(k => '<div class="guide-vrow"><dt>' + esc(k) + '</dt><dd>' + esc(data.vars[k]) + '</dd></div>').join('') + '</dl></section>');
+      }
+    }
+    out.push('<p class="guide-note">※ この説明画面はアプリ限定機能です。実機（fx-5800P）へ転送するときは日本語コメント行が自動で除かれ、そのまま動作します。</p>');
+    return out.join('');
+  }
+  function openProgGuide(progName, gTab = 'desc') {
+    const data = progGuideData(progName);
+    const hasUsage = !!(data.usage && data.usage.length);
+    const tabKey = (gTab === 'usage' && hasUsage) ? 'usage' : 'desc';
+    if (!guideState) {
+      const el = document.createElement('aside');
+      el.id = 'guidePanel';
+      el.className = 'guide-panel';
+      el.setAttribute('role', 'region');
+      el.setAttribute('aria-label', 'プログラムの説明と使い方');
+      el.innerHTML = '<div class="guide-head">'
+        + '<div class="guide-ht"><b class="guide-title"></b><span class="guide-code"></span></div>'
+        + '<div class="guide-tabs" role="tablist">'
+        + '<button type="button" class="guide-tab" data-gtab="desc" role="tab">説明</button>'
+        + '<button type="button" class="guide-tab" data-gtab="usage" role="tab">使い方</button>'
+        + '</div>'
+        + '<button type="button" class="guide-close-top" aria-label="閉じる">閉じる</button>'
+        + '</div>'
+        + '<div class="guide-body"></div>'
+        + '<div class="guide-foot"><button type="button" class="guide-close-bar">閉じる</button></div>';
+      const head = el.querySelector('.guide-head');
+      const body = el.querySelector('.guide-body');
+      const KEEP = 48;
+      let drag = null, pos = null;
+      const isWide = () => window.innerWidth >= 768;
+      function place(x, y) {
+        if (!isWide()) return;
+        const w = el.offsetWidth, vw = window.innerWidth, vh = window.innerHeight, hh = head.offsetHeight;
+        x = Math.min(Math.max(x, KEEP - w), vw - KEEP);
+        y = Math.min(Math.max(y, 0), vh - hh);
+        pos = { x, y };
+        el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.right = 'auto';
+      }
+      function onResize() {
+        if (!isWide()) {
+          pos = null; el.style.left = ''; el.style.top = ''; el.style.right = '';
+        } else if (pos) {
+          place(pos.x, pos.y);
+        }
+      }
+      head.addEventListener('pointerdown', e => {
+        if (!isWide() || e.target.closest('button,input,select,textarea,a')) return;
+        const r = el.getBoundingClientRect();
+        drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+        head.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      head.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) place(e.clientX - drag.dx, e.clientY - drag.dy); });
+      const endDrag = e => { if (drag && e.pointerId === drag.id) drag = null; };
+      head.addEventListener('pointerup', endDrag);
+      head.addEventListener('pointercancel', endDrag);
+      // 後ろの画面へスクロールを伝えない
+      el.addEventListener('wheel', e => {
+        const canY = body.scrollHeight > body.clientHeight;
+        if (body.contains(e.target) && canY) {
+          const up = e.deltaY < 0;
+          const atTop = body.scrollTop <= 0, atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
+          if ((up && !atTop) || (!up && !atEnd)) return;
+        }
+        e.preventDefault();
+      }, { passive: false });
+      el.addEventListener('touchmove', e => { if (!body.contains(e.target)) e.preventDefault(); }, { passive: false });
+      el.querySelector('.guide-close-top').addEventListener('click', closeProgGuide);
+      el.querySelector('.guide-close-bar').addEventListener('click', closeProgGuide);
+      el.querySelectorAll('.guide-tab').forEach(btn => btn.addEventListener('click', () => {
+        if (!guideState) return;
+        openProgGuide(guideState.progName, btn.dataset.gtab);
+      }));
+      window.addEventListener('resize', onResize);
+      document.body.append(el);
+      guideState = { el, progName, tab: tabKey, onResize };
+      document.body.classList.add('guide-side');
+      fitLcd();
+      render();
+    }
+    guideState.progName = progName;
+    guideState.tab = tabKey;
+    const el = guideState.el;
+    el.querySelector('.guide-title').textContent = data.title;
+    el.querySelector('.guide-code').textContent = data.code;
+    const bDesc = el.querySelector('[data-gtab="desc"]');
+    const bUsage = el.querySelector('[data-gtab="usage"]');
+    bUsage.hidden = !hasUsage;
+    bDesc.classList.toggle('on', tabKey === 'desc');
+    bDesc.setAttribute('aria-selected', String(tabKey === 'desc'));
+    bUsage.classList.toggle('on', tabKey === 'usage');
+    bUsage.setAttribute('aria-selected', String(tabKey === 'usage'));
+    const body = el.querySelector('.guide-body');
+    body.innerHTML = renderGuideBody(data, tabKey);
+    body.scrollTop = 0;
+  }
+  function renderProgMenu(pm) {
+    setHint('');
+    const typed = run.inToks.join('');
+    const head = '<div class="pm-head">'
+      + '<div class="pm-ht"><b class="pm-htitle">' + esc(pm.meta.title || pm.prog.name) + '</b><span class="pm-hcode">' + esc(pm.prog.name) + '</span></div>'
+      + '<button type="button" class="mback" data-tap="pmexit">戻る</button>'
+      + '</div>';
+    const rows = pm.items.map(it => {
+      const sel = typed === it.no ? ' sel' : '';
+      const hasDesc = !!(it.summary || Object.keys(it.vars || {}).length || it.help);
+      const hasUsage = !!(it.usage && it.usage.length);
+      return '<div class="pm-row' + sel + '">'
+        + '<button type="button" class="pm-run" data-tap="pmrun:' + esc(it.no) + '">'
+        + '<span class="pm-code">' + esc(it.no) + ':' + esc(it.prog) + '</span>'
+        + (it.title ? '<span class="pm-ttl">' + esc(it.title) + '</span>' : '')
+        + '</button>'
+        + '<div class="pm-acts">'
+        + (hasDesc ? '<button type="button" class="pm-btn" data-tap="pmg:' + esc(it.prog) + ':desc">説明</button>' : '')
+        + (hasUsage ? '<button type="button" class="pm-btn" data-tap="pmg:' + esc(it.prog) + ':usage">使い方</button>' : '')
+        + '</div>'
+        + '</div>';
+    }).join('');
+    const foot = '<div class="pm-foot">'
+      + '<span class="pm-fmsg">タップ または 番号＋EXE</span>'
+      + '<span class="pm-fin">番号：' + esc(typed) + '<span class="cur">&nbsp;</span></span>'
+      + '</div>';
+    const prev = $('screen').querySelector('.pm-list');
+    const prevScroll = prev ? prev.scrollTop : 0;
+    $('screen').innerHTML = head + '<div class="pm-list">' + rows + '</div>' + foot;
+    if (prevScroll) { const nl = $('screen').querySelector('.pm-list'); if (nl) nl.scrollTop = prevScroll; }
+    indicators();
+  }
   function renderRun() {
+    const pm = activeProgMenu();
+    if (pm) return renderProgMenu(pm);
     setHint(runHint());
     if (run.grid.wide) return renderRunWide();
     const g = run.grid, lines = g.rows.map((r, i) => g.hints[i]
@@ -2532,6 +2752,24 @@
     else if (mode === 'name') nameTap(t);
     else if (mode === 'curve') FxCurveApp.onTap(t);
     else if (mode === 'run' && t === 'pickxy') pickFromList();
+    else if (mode === 'run' && t === 'pmexit') {
+      if (run && run.from === 'comp') { mode = 'comp'; comp.shown = { value: S.vars.Ans, how: 'norm', label: comp.toks.join('') }; }
+      else if (run) openProgList('RUN', run.prog.name);
+      run = null;
+    }
+    else if (mode === 'run' && t.startsWith('pmrun:')) {
+      const no = t.slice(6);
+      if (run && !run.done && run.wait?.type === 'input') {
+        run.inToks = Array.from(no);
+        run.inCur = run.inToks.length;
+        runKey({ id: 'EXE' });
+      }
+    }
+    else if (mode === 'run' && t.startsWith('pmg:')) {
+      const parts = t.split(':');
+      if (parts[1]) openProgGuide(parts[1], parts[2] || 'desc');
+      return;
+    }
     else if (mode === 'run' && run?.dms && /^dms[0-2]$/.test(t)) run.dms.part = Number(t[3]);
     render();
   }
@@ -2606,7 +2844,18 @@
     resultBtn.textContent = '結果'; resultBtn.hidden = true;
     resultBtn.setAttribute('aria-label', '計算結果をコピー・共有');
     resultBtn.addEventListener('click', openResult);
-    document.querySelector('.blk-lcd .bar').prepend(resultBtn);
+    const guideDescBtn = document.createElement('button');
+    guideDescBtn.id = 'guideDescBtn'; guideDescBtn.type = 'button'; guideDescBtn.className = 'mini';
+    guideDescBtn.textContent = '説明'; guideDescBtn.hidden = true;
+    guideDescBtn.addEventListener('click', () => { const g = activeRunGuideProg(); if (g) openProgGuide(g.prog.name, 'desc'); });
+    const guideUsageBtn = document.createElement('button');
+    guideUsageBtn.id = 'guideUsageBtn'; guideUsageBtn.type = 'button'; guideUsageBtn.className = 'mini';
+    guideUsageBtn.textContent = '使い方'; guideUsageBtn.hidden = true;
+    guideUsageBtn.addEventListener('click', () => { const g = activeRunGuideProg(); if (g) openProgGuide(g.prog.name, 'usage'); });
+    const barEl = document.querySelector('.blk-lcd .bar');
+    barEl.prepend(guideUsageBtn);
+    barEl.prepend(guideDescBtn);
+    barEl.prepend(resultBtn);
     const ib = $('inputBar');
     if (ib) {
       ib.addEventListener('pointerdown', e => e.preventDefault());

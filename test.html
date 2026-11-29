@@ -599,6 +599,18 @@
     const r = runSP('ZAHYO', ['7', '3', '0', '0', '10', '0', '0', '6']);
     return (Math.abs(r.vars.S) / 2).toFixed(3);
   });
+  test('ZAHYO：\'メニュー 行を 7 項目解釈し、.ccl には入らない', '7|HOUSYA|MENSEK|true', () => {
+    const z = SP.find(p => p.name === 'ZAHYO');
+    const md = FxBasic.meta(z.source);
+    const ccl = CC.toCcl(z);
+    return md.menu.length + '|' + md.menu[0].prog + '|' + md.menu[6].prog + '|' + (ccl.ok && !/メニュー/.test(FxBasic.strip(z.source)));
+  });
+  test('FxProgInfo.tidy：旧 ZAHYO（\'メニュー なし）にも自動で補完される', 7, () => {
+    const z = SP.find(p => p.name === 'ZAHYO');
+    const withoutMenu = z.source.split('\n').filter(l => !/^\s*'メニュー/.test(l)).join('\n');
+    const fixed = FxProgInfo.tidy('ZAHYO', withoutMenu);
+    return FxBasic.meta(fixed).menu.length;
+  });
   }
 
   // ---- 表示 ----

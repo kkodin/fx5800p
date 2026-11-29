@@ -88,6 +88,7 @@
     ZAHYO: {
       name: '座標測量メニュー（統合入口）',
       summary: '放射・逆計算・測設・開放トラバース・交点・垂線幅杭・座標面積を番号で呼び出す',
+      menu: ['1=HOUSYA', '2=GYAKU', '3=SOKUSET', '4=TRV', '5=KOUSAT', '6=SUISEN', '7=MENSEK'],
       usage: ['1:HOUSYA（放射計算）', '2:GYAKU（逆計算：距離・方向角・勾配）', '3:SOKUSET（測設：器械点・後視点から測点へ）', '4:TRV（開放トラバース・放射）', '5:KOUSAT（2直線の交点計算）', '6:SUISEN（垂線・離れ・幅杭座標）', '7:MENSEK（座標面積・周長）'],
       vars: { O: '実行する測量メニュー番号（1〜7）' },
       help: ['共通の変数規約（U,V=器械点・A,B=後視点・W=0方向角・X,Y=求点）で各プログラムが連動する', '実機へ送るときは先頭が \' のコメント行は自動で除かれる（エラーにならない）']
@@ -199,6 +200,7 @@
   function lines(name) {
     const d = INFO[name]; if (!d) return [];
     const out = ["'名前 " + d.name, "'説明 " + d.summary];
+    if (d.menu && d.menu.length) out.push("'メニュー " + d.menu.join(', '));
     for (const u of d.usage) out.push("'使い方 " + u);
     const vk = Object.keys(d.vars);
     for (const k of vk) out.push("'変数 " + k + '=' + d.vars[k]);
@@ -259,6 +261,7 @@
     const md = basic.meta(src), added = [];
     if (!md.title) added.push("'名前 " + d.name);
     if (!md.summary) added.push("'説明 " + d.summary);
+    if (d.menu && d.menu.length && !(md.menu && md.menu.length)) added.push("'メニュー " + d.menu.join(', '));
     if (!md.usage.length) for (const text of d.usage) added.push("'使い方 " + text);
     for (const [key, value] of Object.entries(d.vars)) if (!md.vars[key]) added.push("'変数 " + key + '=' + value);
     if (!md.help) for (const text of d.help) added.push("'解説 " + text);
