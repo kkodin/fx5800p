@@ -431,5 +431,16 @@
     let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(apply, 80); });
     if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(apply, 120));
   }
-  root.FxLayout = { init, apply, openSettings, startEdit, setMenu, get info() { return info; }, get state() { return st; }, FS };
+  function tabsOpen() {
+    return !!(info.free && st && st[info.orient] && st[info.orient].blocks.tabs.show);
+  }
+  function toggleTabs(show) {
+    if (!st || !info.free) return false;
+    const tb = st[info.orient].blocks.tabs;
+    tb.show = show === undefined ? !tb.show : !!show;
+    save();
+    apply();
+    return tb.show;
+  }
+  root.FxLayout = { init, apply, openSettings, startEdit, setMenu, toggleTabs, tabsOpen, get info() { return info; }, get state() { return st; }, FS };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

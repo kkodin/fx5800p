@@ -486,12 +486,79 @@
     return out.join('');
   }
 
-  // 拡大ビューア用：拡大・縮小・移動（ドラッグ／ボタン／ホイール／2本指ピンチ）付きマウント
+  const ROLE_JA = {
+    station: '器械点',
+    known: '基準点',
+    target: '求点',
+    accent: '交点/足',
+    vertex: '頂点'
+  };
+
+  // 座標表用の行データを生成（点名・種別・X・Y・距離(m)）
+  function toTableRows(snap) {
+    const pts = (snap && snap.points) || [];
+    const lines = (snap && snap.lines) || [];
+    const byId = new Map(pts.map(p => [p.id, p]));
+    return pts.map(p => {
+      const ln = lines.find(l => l.to === p.id) || lines.find(l => l.from === p.id && l.style === 'dash');
+      let dist = '';
+      if (ln) {
+        const other = byId.get(ln.to === p.id ? ln.from : ln.to);
+        if (other) dist = Math.hypot(p.x - other.x, p.y - other.y).toFixed(3);
+      }
+      return {
+        label: p.label || '',
+        role: ROLE_JA[p.role] || '測点',
+        x: f3(p.x),
+        y: f3(p.y),
+        dist
+      };
+    });
+  }
+
+  // スプレッドシート（Excel / Google スプレッドシート）貼り付け用 TSV（タブ区切り）
+  function toTSV(snap) {
+    const rows = toTableRows(snap);
+    const lines = ['点名\t種別\tX\tY\t距離(m)'];
+    for (const r of rows) lines.push([r.label, r.role, r.x, r.y, r.dist].join('\t'));
+    return lines.join('\n');
+  }
+
+  // CSV（カンマ区切り）
+  function toCSV(snap) {
+    const rows = toTableRows(snap);
+    const q = v => /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    const lines = ['点名,種別,X,Y,距離(m)'];
+    for (const r of rows) lines.push([r.label, r.role, r.x, r.y, r.dist].map(q).join(','));
+    return lines.join('\n');
+  }
+
+  async function copyText(doc, win, text) {
+    try {
+      if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
+        await win.navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* フォールバックへ */ }
+    try {
+      const ta = doc.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      doc.body.append(ta);
+      ta.focus(); ta.select();
+      const ok = doc.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch { return false; }
+  }
+
+  // 拡大ビューア用：拡大・縮小・移動（ドラッグ／ボタン／ホイール／2本指ピンチ）＋座標表・コピー付きマウント
   function mountInteractive(host, snap, opt) {
     opt = opt || {};
     const doc = host.ownerDocument || document;
     const win = doc.defaultView || window;
     let zoom = 1, panU = 0, panV = 0;
+    let showTable = !!opt.showTable;
     const wrap = doc.createElement('div');
     wrap.className = 'cg-zoom-wrap';
     wrap.innerHTML = '<div class="cg-zoom-tools">'
@@ -503,17 +570,54 @@
       + '<button type="button" class="cg-zbtn cg-pan" data-pan="up" aria-label="上へ移動" title="上へ移動">▲</button>'
       + '<button type="button" class="cg-zbtn cg-pan" data-pan="down" aria-label="下へ移動" title="下へ移動">▼</button>'
       + '<button type="button" class="cg-zbtn cg-pan" data-pan="right" aria-label="右へ移動" title="右へ移動">▶</button>'
+      + '<span class="cg-zsep" aria-hidden="true"></span>'
+      + '<button type="button" class="cg-zbtn cg-tbl-toggle" data-tbl="toggle" title="座標一覧表の表示切替">座標表</button>'
+      + '<button type="button" class="cg-zbtn cg-copy-btn" data-copy="tsv" title="タブ区切りでコピー（Excel・Googleスプレッドシートへそのまま貼り付け可）">表をコピー</button>'
       + '<span class="cg-zpct">100%</span>'
       + '<span class="cg-zinfo"></span>'
       + '</div>'
-      + '<div class="cg-zoom-stage" title="ドラッグで移動・ホイールで拡大縮小"></div>';
+      + '<div class="cg-zoom-stage" title="ドラッグで移動・ホイールで拡大縮小"></div>'
+      + '<div class="cg-tbl-box" hidden>'
+      + '<div class="cg-tbl-head">'
+      + '<b>座標一覧</b>'
+      + '<div class="cg-tbl-acts">'
+      + '<button type="button" class="cg-zbtn cg-copy-btn" data-copy="tsv">スプレッドシート用コピー</button>'
+      + '<button type="button" class="cg-zbtn" data-copy="csv">CSVコピー</button>'
+      + '</div>'
+      + '</div>'
+      + '<div class="cg-tbl-scroll"><table class="cg-tbl"><thead><tr><th>点名</th><th>種別</th><th>X</th><th>Y</th><th>距離(m)</th></tr></thead><tbody></tbody></table></div>'
+      + '</div>';
     const stage = wrap.querySelector('.cg-zoom-stage');
     const info = wrap.querySelector('.cg-zinfo');
     const pct = wrap.querySelector('.cg-zpct');
+    const tblBox = wrap.querySelector('.cg-tbl-box');
+    const tblBody = wrap.querySelector('.cg-tbl tbody');
+    const tblToggle = wrap.querySelector('[data-tbl="toggle"]');
+    let statusTimer = null;
+    function flashStatus(msg) {
+      info.textContent = msg;
+      clearTimeout(statusTimer);
+      statusTimer = setTimeout(() => updateInfo(currentSnap), 2600);
+    }
     function updateInfo(s) {
       if (s && s.note) info.textContent = s.note;
       else if (s && s.latest) info.textContent = s.latest.label + '：X=' + f3(s.latest.x) + '  Y=' + f3(s.latest.y);
       else info.textContent = 'ドラッグで移動・ホイールで拡縮';
+    }
+    function renderTable(s) {
+      const rows = toTableRows(s);
+      if (!rows.length) {
+        tblBody.innerHTML = '<tr><td colspan="5" class="cg-tbl-empty">座標データがまだありません</td></tr>';
+        return;
+      }
+      tblBody.innerHTML = rows.map(r =>
+        '<tr><td>' + esc(r.label) + '</td><td>' + esc(r.role) + '</td><td class="num">' + esc(r.x) + '</td><td class="num">' + esc(r.y) + '</td><td class="num">' + esc(r.dist) + '</td></tr>'
+      ).join('');
+    }
+    function applyTableVis() {
+      tblBox.hidden = !showTable;
+      tblToggle.classList.toggle('on', showTable);
+      if (showTable) renderTable(currentSnap);
     }
     updateInfo(snap);
 
@@ -522,7 +626,7 @@
       const r = stage.getBoundingClientRect();
       return {
         w: Math.max(240, Math.round(r.width || opt.width || 560)),
-        h: Math.max(200, Math.round(r.height || opt.height || 480))
+        h: Math.max(180, Math.round(r.height || opt.height || 440))
       };
     }
     function currentScale() {
@@ -554,6 +658,19 @@
       else if (dir === 'up') panV += stepV;
       else if (dir === 'down') panV -= stepV;
       draw();
+    }));
+    tblToggle.addEventListener('click', () => {
+      showTable = !showTable;
+      applyTableVis();
+      (win.requestAnimationFrame || requestAnimationFrame)(draw);
+    });
+    wrap.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+      const rows = toTableRows(currentSnap);
+      if (!rows.length) { flashStatus('コピーする座標がありません'); return; }
+      const kind = b.dataset.copy;
+      const text = kind === 'csv' ? toCSV(currentSnap) : toTSV(currentSnap);
+      const ok = await copyText(doc, win, text);
+      flashStatus(ok ? (kind === 'csv' ? 'CSVコピー完了（' : '表をコピーしました（') + rows.length + '点）' : 'コピーできませんでした');
     }));
 
     // 1本指／マウスドラッグで移動、2本指ピンチで拡大・縮小＋移動
@@ -619,19 +736,22 @@
       ro = new RO(() => draw());
       ro.observe(stage);
     }
+    applyTableVis();
     draw();
     (win.requestAnimationFrame || requestAnimationFrame)(draw);
     return {
       update(nextSnap) {
         currentSnap = nextSnap;
         updateInfo(nextSnap);
+        if (showTable) renderTable(nextSnap);
         draw();
       },
+      setShowTable(v) { showTable = !!v; applyTableVis(); (win.requestAnimationFrame || requestAnimationFrame)(draw); },
       getView: () => ({ zoom, panU, panV }),
       redraw: draw,
       destroy() { if (ro) ro.disconnect(); }
     };
   }
 
-  root.FxCoordGraph = { isSurveyProg, createTracker, renderSvg, mountInteractive };
+  root.FxCoordGraph = { isSurveyProg, createTracker, renderSvg, mountInteractive, toTableRows, toTSV, toCSV };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

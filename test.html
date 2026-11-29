@@ -676,6 +676,18 @@
     const ray = snap.lines.find(l => l.style === 'solid');
     return o && o.x === 0 && o.y === 0 && bs && bs.x === 10 && bs.y === 0 && p1 && Math.abs(p1.x - 44.993) < 1e-3 && ray && ray.label === '45.00m';
   });
+  test('FxCoordGraph：座標表(toTSV/toCSV)がスプレッドシート貼り付け用タブ区切りで出力される', true, () => {
+    const tr = FxCoordGraph.createTracker('GYAKU');
+    const vars = { U: 100, V: 200, P: 103, Q: 204, I: 5 };
+    tr.onInput({ prog: 'GYAKU', label: 'X1', target: 'U' }, 100, vars);
+    tr.onInput({ prog: 'GYAKU', label: 'Y1', target: 'V' }, 200, vars);
+    tr.onInput({ prog: 'GYAKU', label: 'X2', target: 'P' }, 103, vars);
+    tr.onInput({ prog: 'GYAKU', label: 'Y2', target: 'Q' }, 204, vars);
+    const snap = tr.snapshot();
+    const tsv = FxCoordGraph.toTSV(snap);
+    const csv = FxCoordGraph.toCSV(snap);
+    return tsv.startsWith('点名\t種別\tX\tY\t距離(m)\n') && tsv.includes('P1\t器械点\t100.000\t200.000') && tsv.includes('P2\t求点\t103.000\t204.000\t5.000') && csv.includes('P2,求点,103.000,204.000,5.000');
+  });
   }
 
   // ---- 表示 ----

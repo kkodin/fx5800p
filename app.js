@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.5.1';
+  const VERSION = '1.5.2';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
@@ -184,7 +184,7 @@
       sc.innerHTML = '<div class="run-split">'
         + '<div class="run-text">' + out.join('') + '</div>'
         + '<div class="run-graph">'
-        + '<div class="cg-head"><span>座標図</span><button type="button" class="cg-exp" data-tap="gexpand">拡大</button></div>'
+        + '<div class="cg-head"><span>座標図</span><div class="cg-head-acts"><button type="button" class="cg-exp" data-tap="gtable">座標表</button><button type="button" class="cg-exp" data-tap="gexpand">拡大</button></div></div>'
         + '<div class="cg-canvas">' + FxCoordGraph.renderSvg(snap, { width: initW, height: initH }) + '</div>'
         + '<div class="cg-foot" title="' + esc(footTxt) + '">' + esc(footTxt) + '</div>'
         + '</div></div>';
@@ -271,6 +271,15 @@
       const hasGraph = !!((mode === 'run' && run && run.graph) || (lastGraphSnap && lastGraphSnap.points && lastGraphSnap.points.length));
       grBtn.hidden = !hasGraph || !!pm || mode === 'menu' || mode === 'edit';
       grBtn.classList.toggle('on', showSplitGraph());
+    }
+    const tbBtn = $('tabsToggleBtn');
+    if (tbBtn) {
+      const inFree = !!(window.FxLayout && FxLayout.info && FxLayout.info.free);
+      const isOpen = !!(inFree && FxLayout.tabsOpen && FxLayout.tabsOpen());
+      tbBtn.hidden = !inFree || mode === 'menu' || mode === 'curve' || !!pm;
+      tbBtn.classList.toggle('on', isOpen);
+      tbBtn.textContent = isOpen ? '関数窓 ✕' : '関数窓';
+      tbBtn.setAttribute('aria-pressed', String(isOpen));
     }
     const lcd = $('lcd');
     lcd.classList.toggle('editing', mode === 'edit');
@@ -2220,17 +2229,28 @@
       + '.cg-zoom-wrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}'
       + '.cg-zoom-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px}'
       + '.cg-zbtn{min-height:32px;padding:3px 10px;border:1px solid #525763;border-radius:7px;background:#30343e;color:#eef0f4;font-size:12.5px;font-weight:700;cursor:pointer}'
-      + '.cg-zbtn:active{background:#e0a12a;color:#1a1915;border-color:#e0a12a}'
+      + '.cg-zbtn:active,.cg-zbtn.on{background:#e0a12a;color:#1a1915;border-color:#e0a12a}'
+      + '.cg-copy-btn{background:#294635;border-color:#3f7a56;color:#d6f5e3}'
       + '.cg-pan{min-width:34px;padding:3px 8px}'
       + '.cg-zsep{width:1px;height:20px;background:#444854;margin:0 2px}'
       + '.cg-zpct{font:700 12px Consolas,monospace;color:#aab4c4;padding:0 4px}'
       + '.cg-zinfo{margin-left:auto;font:600 12px Consolas,monospace;color:#ffd27a}'
-      + '.cg-zoom-stage{flex:1;min-height:240px;border:1px solid #3c404a;border-radius:8px;overflow:hidden;background:#16181c;touch-action:none;cursor:grab}'
-      + '.cg-zoom-stage:active{cursor:grabbing} .cg-svg{width:100%;height:100%;display:block}</style></head>'
+      + '.cg-zoom-stage{flex:1;min-height:180px;border:1px solid #3c404a;border-radius:8px;overflow:hidden;background:#16181c;touch-action:none;cursor:grab}'
+      + '.cg-zoom-stage:active{cursor:grabbing} .cg-svg{width:100%;height:100%;display:block}'
+      + '.cg-tbl-box{flex:0 0 auto;max-height:42%;display:flex;flex-direction:column;border:1px solid #3c404a;border-radius:8px;background:#1c1e24;overflow:hidden}'
+      + '.cg-tbl-box[hidden]{display:none}'
+      + '.cg-tbl-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:#262932;border-bottom:1px solid #3c404a;font-size:12.5px}'
+      + '.cg-tbl-acts{display:flex;gap:6px}'
+      + '.cg-tbl-scroll{overflow:auto;overscroll-behavior:contain}'
+      + '.cg-tbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}'
+      + '.cg-tbl th,.cg-tbl td{padding:5px 8px;border-bottom:1px solid #2e323c;text-align:left;white-space:nowrap}'
+      + '.cg-tbl th{position:sticky;top:0;background:#22252d;color:#aab4c4;font-weight:700}'
+      + '.cg-tbl td.num,.cg-tbl th:nth-child(n+3){text-align:right;font-family:Consolas,monospace}'
+      + '.cg-tbl-empty{text-align:center;color:#9aa3b2;padding:12px}</style></head>'
       + '<body><header><b>座標グラフ（X=北↑・Y=東→・1:1実縮尺）</b><span>ドラッグで移動・ホイールで拡大縮小</span></header><div id="host"></div></body></html>');
     w.document.close();
     const host = w.document.getElementById('host');
-    const view = FxCoordGraph.mountInteractive(host, data, { dark: true });
+    const view = FxCoordGraph.mountInteractive(host, data, { dark: true, showTable: true });
     graphPopup = { win: w, view };
     w.addEventListener('resize', () => view.redraw());
     w.addEventListener('beforeunload', () => { view.destroy(); if (graphPopup && graphPopup.win === w) graphPopup = null; });
@@ -2250,10 +2270,15 @@
     fitLcd();
     render();
   }
-  function openGraphViewer(snap) {
+  function openGraphViewer(snap, opt) {
+    opt = opt || {};
     const data = snap || (run && run.graph ? run.graph.snapshot() : lastGraphSnap);
     if (!data || !window.FxCoordGraph) { toast('表示できる座標データがまだありません'); return; }
-    if (graphModal) { graphModal.update(data); return; }
+    if (graphModal) {
+      graphModal.update(data);
+      if (opt.showTable && graphModal.setShowTable) graphModal.setShowTable(true);
+      return;
+    }
     const el = document.createElement('aside');
     el.id = 'graphPanel';
     el.className = 'guide-panel graph-panel';
@@ -2303,10 +2328,11 @@
     el.querySelector('.guide-close-bar').addEventListener('click', closeGraphViewer);
     window.addEventListener('resize', onResize);
     document.body.append(el);
-    mounted = FxCoordGraph.mountInteractive(body, data, { dark: true });
+    mounted = FxCoordGraph.mountInteractive(body, data, { dark: true, showTable: !!opt.showTable });
     graphModal = {
       el, onResize,
       destroy: () => mounted && mounted.destroy && mounted.destroy(),
+      setShowTable: v => mounted && mounted.setShowTable && mounted.setShowTable(v),
       update(nextSnap) {
         el.querySelector('.guide-code').textContent = (nextSnap && nextSnap.prog) || '';
         mounted.update(nextSnap);
@@ -3022,6 +3048,7 @@
     else if (mode === 'curve') FxCurveApp.onTap(t);
     else if (mode === 'run' && t === 'pickxy') pickFromList();
     else if (mode === 'run' && t === 'gexpand') { openGraphViewer(); return; }
+    else if (mode === 'run' && t === 'gtable') { openGraphViewer(null, { showTable: true }); return; }
     else if (mode === 'run' && t === 'numpad') { menuNumpad = !menuNumpad; }
     else if (mode === 'run' && t === 'pmexit') {
       if (run && run.from === 'comp') { mode = 'comp'; comp.shown = { value: S.vars.Ans, how: 'norm', label: comp.toks.join('') }; }
@@ -3127,10 +3154,27 @@
       if (mode === 'run' && run && run.graph) { graphPref = !showSplitGraph(); render(); }
       else openGraphViewer();
     });
+    const tabsToggleBtn = document.createElement('button');
+    tabsToggleBtn.id = 'tabsToggleBtn'; tabsToggleBtn.type = 'button'; tabsToggleBtn.className = 'mini';
+    tabsToggleBtn.textContent = '関数窓'; tabsToggleBtn.hidden = true;
+    tabsToggleBtn.title = '関数・プログラム・変数・履歴の窓を開く／閉じる';
+    tabsToggleBtn.addEventListener('click', () => { if (window.FxLayout && FxLayout.toggleTabs) FxLayout.toggleTabs(); });
     const barEl = document.querySelector('.blk-lcd .bar');
+    barEl.prepend(tabsToggleBtn);
     barEl.prepend(graphBtn);
     barEl.prepend(guideBtn);
     barEl.prepend(resultBtn);
+    let tabsCloseBtn = $('tabsCloseBtn');
+    if (!tabsCloseBtn) {
+      const th = document.querySelector('.tabs-head');
+      if (th) {
+        tabsCloseBtn = document.createElement('button');
+        tabsCloseBtn.id = 'tabsCloseBtn'; tabsCloseBtn.type = 'button'; tabsCloseBtn.className = 'tabs-close';
+        tabsCloseBtn.textContent = '✕'; tabsCloseBtn.setAttribute('aria-label', 'タブの画面を閉じる');
+        th.append(tabsCloseBtn);
+      }
+    }
+    if (tabsCloseBtn) tabsCloseBtn.addEventListener('click', () => { if (window.FxLayout && FxLayout.toggleTabs) FxLayout.toggleTabs(false); });
     const ib = $('inputBar');
     if (ib) {
       ib.addEventListener('pointerdown', e => e.preventDefault());

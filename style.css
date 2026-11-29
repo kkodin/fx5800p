@@ -202,9 +202,11 @@ button { font: inherit; color: inherit; touch-action: manipulation; -webkit-user
 
 /* ---- タブの画面（関数・プログラム・変数・履歴） ---- */
 .blk-tabs { background: #1f2124; border-radius: 10px; border: 1px solid #3a3d43; overflow: hidden; padding: 0 !important; gap: 0 !important; font-size: calc(14px * var(--fs, 1)); }
-.tabs-head { display: flex; flex: 0 0 auto; border-bottom: 1px solid #3a3d43; }
-.tabs-head button { flex: 1; background: none; border: 0; border-bottom: 3px solid transparent; color: #aab0b8; padding: 8px 2px; font-size: 1em; font-weight: 600; }
+.tabs-head { display: flex; flex: 0 0 auto; border-bottom: 1px solid #3a3d43; align-items: stretch; }
+.tabs-head button { flex: 1; background: none; border: 0; border-bottom: 3px solid transparent; color: #aab0b8; padding: 8px 2px; font-size: 1em; font-weight: 600; cursor: pointer; }
 .tabs-head button.on { color: #ffd27a; border-bottom-color: #e0a12a; }
+.tabs-head .tabs-close { flex: 0 0 auto; min-width: 38px; padding: 6px 10px; border-left: 1px solid #3a3d43; border-bottom: 0; color: #cfd3da; font-size: 1em; font-weight: 700; }
+.tabs-head .tabs-close:hover { background: #333740; color: #fff; }
 .tabs-body { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px; }
 .tb-h { font-size: .8em; color: #9aa0a8; margin: 8px 4px 4px; font-weight: 700; }
 .tb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5em, 1fr)); gap: 4px; }
@@ -654,6 +656,7 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
   flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 4px;
   padding: 2px 6px; background: #2c4028; color: #eef4e4; font-size: 11px; font-weight: 700;
 }
+.cg-head-acts { display: flex; align-items: center; gap: 4px; }
 .cg-exp {
   border: 1px solid #a8c49a; border-radius: 4px; background: #eef4e4; color: #1b2a18;
   font-size: 10.5px; font-weight: 700; padding: 1px 7px; cursor: pointer;
@@ -674,13 +677,31 @@ html.dlg-open, html.dlg-open body { overflow: hidden; }
   min-height: 32px; padding: 3px 10px; border: 1px solid #525763; border-radius: 7px;
   background: #30343e; color: #eef0f4; font-size: 12.5px; font-weight: 700; cursor: pointer;
 }
-.cg-zbtn:active { background: #e0a12a; color: #1a1915; border-color: #e0a12a; }
+.cg-zbtn:active, .cg-zbtn.on { background: #e0a12a; color: #1a1915; border-color: #e0a12a; }
+.cg-copy-btn { background: #294635; border-color: #3f7a56; color: #d6f5e3; }
+.cg-copy-btn:hover { background: #315942; }
 .cg-pan { min-width: 34px; padding: 3px 8px; }
 .cg-zsep { width: 1px; height: 20px; background: #444854; margin: 0 2px; }
 .cg-zpct { font: 700 12px "Consolas", "Menlo", monospace; color: #aab4c4; padding: 0 4px; }
 .cg-zinfo { margin-left: auto; font: 600 12px "Consolas", "Menlo", monospace; color: #ffd27a; }
 .cg-zoom-stage {
-  flex: 1 1 0; min-height: 240px; border: 1px solid #3c404a; border-radius: 8px;
+  flex: 1 1 0; min-height: 180px; border: 1px solid #3c404a; border-radius: 8px;
   overflow: hidden; background: #16181c; touch-action: none; cursor: grab;
 }
 .cg-zoom-stage:active { cursor: grabbing; }
+.cg-tbl-box {
+  flex: 0 0 auto; max-height: 42%; display: flex; flex-direction: column;
+  border: 1px solid #3c404a; border-radius: 8px; background: #1c1e24; overflow: hidden;
+}
+.cg-tbl-box[hidden] { display: none; }
+.cg-tbl-head {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; background: #262932; border-bottom: 1px solid #3c404a; font-size: 12.5px; color: #eef0f4;
+}
+.cg-tbl-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cg-tbl-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.cg-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; color: #eef0f4; }
+.cg-tbl th, .cg-tbl td { padding: 5px 8px; border-bottom: 1px solid #2e323c; text-align: left; white-space: nowrap; }
+.cg-tbl th { position: sticky; top: 0; background: #22252d; color: #aab4c4; font-weight: 700; }
+.cg-tbl td.num, .cg-tbl th:nth-child(n+3) { text-align: right; font-family: "Consolas", "Menlo", monospace; }
+.cg-tbl-empty { text-align: center; color: #9aa3b2; padding: 12px; }
