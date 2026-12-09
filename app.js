@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.5.4';
+  const VERSION = '1.5.5';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
@@ -575,6 +575,8 @@
     } catch (e) { showError(e, 'comp', compText()); }
   }
   function compRecall(letter) {
+    // 式を入れている途中（答えの表示ではなく、式が残っている）なら、実機と同じく文字をカーソル位置へ入れる
+    if (!comp.shown && comp.toks.length) { compInsert(letter); return; }
     const v = S.vars[letter] || 0;
     S.vars.Ans = v;
     comp.toks = [letter]; comp.cur = 1;
