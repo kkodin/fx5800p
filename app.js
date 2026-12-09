@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const LETTERS = E.LETTERS;
   const STORE_KEY = 'fx5800p-emu-v1';
-  const VERSION = '1.5.5';
+  const VERSION = '1.5.6';
 
   // ---- 保存データ ----------------------------------------------------
   const blankVars = () => { const v = { Ans: 0, __z: [], __dim: 0 }; for (const L of LETTERS) v[L] = 0; return v; };
@@ -2286,6 +2286,7 @@
   function openGraphPopup(snap) {
     const data = snap || currentCoordSnap();
     if (!data || !window.FxCoordGraph) return;
+    if (graphPopupOpen()) { try { graphPopup.view.update(data); graphPopup.win.focus(); } catch { /* 閉じられた場合 */ } return; }
     const w = window.open('', 'fx5800p-coord-graph', 'width=760,height=740,resizable=yes,scrollbars=no');
     if (!w) { toast('ポップアップがブロックされました（ブラウザ設定を確認してください）', 5000); return; }
     w.document.open();
@@ -2326,11 +2327,20 @@
     const view = FxCoordGraph.mountInteractive(host, data, Object.assign({ dark: true, showTable: true }, graphViewCallbacks()));
     graphPopup = { win: w, view };
     w.addEventListener('resize', () => view.redraw());
-    w.addEventListener('beforeunload', () => { view.destroy(); if (graphPopup && graphPopup.win === w) graphPopup = null; });
+    w.addEventListener('beforeunload', () => {
+      view.destroy();
+      if (graphPopup && graphPopup.win === w) { graphPopup = null; setTimeout(() => { fitLcd(); render(); }, 0); }
+    });
+    if (graphModal) closeGraphViewer();
+    fitLcd(); render();
   }
+  function graphPopupOpen() { return !!(graphPopup && graphPopup.win && !graphPopup.win.closed); }
+  // PC（マウスがあり画面が広い）では、座標図の「拡大」「座標表」をブラウザの別窓で開く
+  const isPcScreen = () => window.innerWidth >= 768 && !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
   function showSplitGraph() {
     if (mode !== 'run' || !run || !run.graph || activeProgMenu()) return false;
     if (!window.FxCoordGraph) return false;
+    if (graphPopupOpen()) return false; // 別窓で出しているあいだは液晶内の座標図を出さない
     if (graphPref !== null) return graphPref;
     return window.innerWidth >= 768;
   }
@@ -3123,8 +3133,8 @@
     else if (mode === 'name') nameTap(t);
     else if (mode === 'curve') FxCurveApp.onTap(t);
     else if (mode === 'run' && t === 'pickxy') pickFromList();
-    else if (mode === 'run' && t === 'gexpand') { openGraphViewer(); return; }
-    else if (mode === 'run' && t === 'gtable') { openGraphViewer(null, { showTable: true }); return; }
+    else if (mode === 'run' && t === 'gexpand') { if (isPcScreen()) openGraphPopup(); else openGraphViewer(); return; }
+    else if (mode === 'run' && t === 'gtable') { if (isPcScreen()) openGraphPopup(); else openGraphViewer(null, { showTable: true }); return; }
     else if (mode === 'run' && t === 'numpad') { menuNumpad = !menuNumpad; }
     else if (mode === 'run' && t === 'pmexit') {
       if (run && run.from === 'comp') { mode = 'comp'; comp.shown = { value: S.vars.Ans, how: 'norm', label: comp.toks.join('') }; }
@@ -3227,6 +3237,7 @@
     graphBtn.textContent = '座標図'; graphBtn.hidden = true;
     graphBtn.addEventListener('click', () => {
       if (window.innerWidth < 768) { openGraphViewer(); return; }
+      if (graphPopupOpen()) { try { graphPopup.win.focus(); } catch { /* 閉じられた場合 */ } return; }
       if (mode === 'run' && run && run.graph) { graphPref = !showSplitGraph(); render(); }
       else openGraphViewer();
     });
